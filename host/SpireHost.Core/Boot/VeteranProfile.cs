@@ -101,7 +101,13 @@ public static class VeteranProfile
             setter.Invoke(owner, setter.GetParameters().Length == 0 ? null : new object?[] { value });
             return;
         }
-        throw new MissingMemberException(owner.GetType().FullName, name);
+        string members = string.Join(", ", owner.GetType()
+            .GetMembers(flags)
+            .Where(m => m.Name.Contains("Win", StringComparison.OrdinalIgnoreCase)
+                || m.Name.Contains("Loss", StringComparison.OrdinalIgnoreCase)
+                || m.Name.Contains("Run", StringComparison.OrdinalIgnoreCase))
+            .Select(m => m.MemberType + ":" + m.Name));
+        throw new MissingMemberException($"{owner.GetType().FullName}.{name}; candidates: {members}");
     }
 
     /// <summary>Builds the profile, installs it as SaveManager.Instance.Progress, asserts the invariants and intercepts progress writes.</summary>
