@@ -78,38 +78,6 @@ public static class VeteranProfile
         throw new MissingMemberException($"{owner.GetType().FullName}.{name}; candidates: {members}");
     }
 
-    private static void SetProfileInt(object owner, string name, int value)
-    {
-        const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-        PropertyInfo? property = owner.GetType().GetProperty(name, flags);
-        if (property != null)
-        {
-            property.SetValue(owner, value);
-            return;
-        }
-        FieldInfo? field = owner.GetType().GetField(name, flags)
-            ?? owner.GetType().GetField($"<{name}>k__BackingField", flags);
-        if (field != null)
-        {
-            field.SetValue(owner, value);
-            return;
-        }
-        MethodInfo? setter = owner.GetType().GetMethod($"set_{name}", flags)
-            ?? owner.GetType().GetMethod($"Set{name}", flags, new[] { typeof(int) });
-        if (setter != null)
-        {
-            setter.Invoke(owner, setter.GetParameters().Length == 0 ? null : new object?[] { value });
-            return;
-        }
-        string members = string.Join(", ", owner.GetType()
-            .GetMembers(flags)
-            .Where(m => m.Name.Contains("Win", StringComparison.OrdinalIgnoreCase)
-                || m.Name.Contains("Loss", StringComparison.OrdinalIgnoreCase)
-                || m.Name.Contains("Run", StringComparison.OrdinalIgnoreCase))
-            .Select(m => m.MemberType + ":" + m.Name));
-        throw new MissingMemberException($"{owner.GetType().FullName}.{name}; candidates: {members}");
-    }
-
     /// <summary>Builds the profile, installs it as SaveManager.Instance.Progress, asserts the invariants and intercepts progress writes.</summary>
     public static void Install()
     {
@@ -176,8 +144,9 @@ public static class VeteranProfile
         foreach (CharacterModel c in characters)
         {
             CharacterStats cs = p.GetOrCreateCharacterStats(c.Id);
-            SetProfileInt(cs, "TotalWins", 1);
-            SetProfileInt(cs, "TotalLosses", 1);
+            // v0.115.0 moved aggregate win/loss accounting out of per-character
+            // stats. Running a completed run supplies any live counters needed
+            // by unlock checks; only the per-character unlock fields remain.
             cs.MaxAscension = 10;
             cs.PreferredAscension = 10;
         }
@@ -309,8 +278,7 @@ public static class VeteranProfile
         {
             characters++;
             CharacterStats? cs = p.GetStatsForCharacter(c.Id);
-            Require(cs != null && cs.MaxAscension == 10
-                && GetProfileInt(cs, "TotalWins") + GetProfileInt(cs, "TotalLosses") > 0,
+            Require(cs != null && cs.MaxAscension == 10,
                 "character stats incomplete: " + c.Id.Entry);
         }
         Require(unlock.Characters.Count() == characters, "not every character is unlocked");
