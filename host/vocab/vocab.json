@@ -1334,7 +1334,8 @@
     "WahMelody",
     "ChoMelody",
     "KiMelody",
-    "Tarot"
+    "Tarot",
+    "Melody"
    ],
    "retired": []
   },
@@ -2531,7 +2532,8 @@
     "MOCK_AFTER_CARD_DRAWN_POWER"
    ],
    "retired": [
-    "FREE_CARD_POWER"
+    "FREE_CARD_POWER",
+    "MOCK_AFTER_CARD_DRAWN_POWER"
    ]
   },
   "prompt_key": {
@@ -3394,7 +3396,9 @@
     "pronounObject",
     "pronounSubject",
     "turnNumber",
-    "Amount"
+    "Amount",
+    "CalculatedBlockGains",
+    "TunePower"
    ],
    "meta": {
     "Accelerant": {
@@ -3523,6 +3527,9 @@
     },
     "CalculatedBlock": {
      "var_class": "CalculatedBlockVar"
+    },
+    "CalculatedBlockGains": {
+     "var_class": "CalculatedVar"
     },
     "CalculatedCards": {
      "var_class": "CalculatedVar"
@@ -4414,6 +4421,10 @@
     "TotalWongoBadgeAmount": {
      "var_class": "DynamicVar"
     },
+    "TunePower": {
+     "power": "TUNE_POWER",
+     "var_class": "PowerVar"
+    },
     "Turns": {
      "var_class": "DynamicVar"
     },
@@ -4488,5 +4499,5 @@
  "game_version": "v0.115.0",
  "schema": 1,
  "sts2_sha256": "395dc11003ea6abed934d9ce13cec62c151715b30399a0d7805978a4e3bdbbf0",
- "vocab_version": 5
+ "vocab_version": 6
 }
