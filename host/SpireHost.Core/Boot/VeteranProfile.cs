@@ -198,7 +198,7 @@ public static class VeteranProfile
         SaveManager.Instance.Progress = p;
         Restores++;
         // Cheap per-reset subset of the invariants (the full set is asserted at boot on the same snapshot).
-        if (GetProfileInt(p, "NumberOfRuns") <= 0 || p.EnableFtues || p.Epochs.Count < EpochCount)
+        if (GetProfileInt(p, "TotalNumberOfRuns") <= 0 || p.EnableFtues || p.Epochs.Count < EpochCount)
         {
             throw new InvalidOperationException("Veteran profile invariants broken after restore.");
         }
@@ -248,7 +248,7 @@ public static class VeteranProfile
         UnlockState unlock = new UnlockState(p);
         Require(unlock.EpochUnlockCount() == epochs.Count, $"UnlockState epochs {unlock.EpochUnlockCount()} != {epochs.Count}");
         Require(unlock.IsEpochRevealed<NeowEpoch>(), "NeowEpoch not revealed (StartedWithNeow would be false)");
-        Require(unlock.NumberOfRuns > 0 && GetProfileInt(p, "NumberOfRuns") > 0,
+        Require(unlock.NumberOfRuns > 0 && GetProfileInt(p, "TotalNumberOfRuns") > 0,
             "NumberOfRuns must be > 0 (tutorial branches)");
         Require(!p.EnableFtues, "FTUEs must be off");
 
