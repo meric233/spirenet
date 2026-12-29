@@ -46,38 +46,6 @@ public static class VeteranProfile
     public static int EncounterCount { get; private set; }
     public static int ActCount { get; private set; }
 
-    // v0.115.0 made these save-profile accessors non-public. They are part of
-    // the game's own ProgressState/CharacterStats data contract but are no
-    // longer visible to a Plain-reference project at compile time.
-    private static int GetProfileInt(object owner, string name)
-    {
-        const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-        PropertyInfo? property = owner.GetType().GetProperty(name, flags);
-        if (property != null)
-        {
-            return Convert.ToInt32(property.GetValue(owner));
-        }
-        FieldInfo? field = owner.GetType().GetField(name, flags)
-            ?? owner.GetType().GetField($"<{name}>k__BackingField", flags);
-        if (field != null)
-        {
-            return Convert.ToInt32(field.GetValue(owner));
-        }
-        MethodInfo? getter = owner.GetType().GetMethod($"get_{name}", flags)
-            ?? owner.GetType().GetMethod($"Get{name}", flags, Type.EmptyTypes);
-        if (getter != null)
-        {
-            return Convert.ToInt32(getter.Invoke(owner, null));
-        }
-        string members = string.Join(", ", owner.GetType()
-            .GetMembers(flags)
-            .Where(m => m.Name.Contains("Win", StringComparison.OrdinalIgnoreCase)
-                || m.Name.Contains("Loss", StringComparison.OrdinalIgnoreCase)
-                || m.Name.Contains("Run", StringComparison.OrdinalIgnoreCase))
-            .Select(m => m.MemberType + ":" + m.Name));
-        throw new MissingMemberException($"{owner.GetType().FullName}.{name}; candidates: {members}");
-    }
-
     /// <summary>Builds the profile, installs it as SaveManager.Instance.Progress, asserts the invariants and intercepts progress writes.</summary>
     public static void Install()
     {
@@ -144,9 +112,9 @@ public static class VeteranProfile
         foreach (CharacterModel c in characters)
         {
             CharacterStats cs = p.GetOrCreateCharacterStats(c.Id);
-            // v0.115.0 moved aggregate win/loss accounting out of per-character
-            // stats. Running a completed run supplies any live counters needed
-            // by unlock checks; only the per-character unlock fields remain.
+            // v0.115.0 moved win/loss accounting into per-mode stats.
+            cs.StandardStats.TotalWins = 1;
+            cs.StandardStats.TotalLosses = 1;
             cs.MaxAscension = 10;
             cs.PreferredAscension = 10;
         }
@@ -198,7 +166,7 @@ public static class VeteranProfile
         SaveManager.Instance.Progress = p;
         Restores++;
         // Cheap per-reset subset of the invariants (the full set is asserted at boot on the same snapshot).
-        if (GetProfileInt(p, "TotalNumberOfRuns") <= 0 || p.EnableFtues || p.Epochs.Count < EpochCount)
+        if (p.GetTotalNumberOfRuns() <= 0 || p.EnableFtues || p.Epochs.Count < EpochCount)
         {
             throw new InvalidOperationException("Veteran profile invariants broken after restore.");
         }
@@ -248,7 +216,7 @@ public static class VeteranProfile
         UnlockState unlock = new UnlockState(p);
         Require(unlock.EpochUnlockCount() == epochs.Count, $"UnlockState epochs {unlock.EpochUnlockCount()} != {epochs.Count}");
         Require(unlock.IsEpochRevealed<NeowEpoch>(), "NeowEpoch not revealed (StartedWithNeow would be false)");
-        Require(unlock.NumberOfRuns > 0 && GetProfileInt(p, "TotalNumberOfRuns") > 0,
+        Require(unlock.NumberOfRuns > 0 && p.GetTotalNumberOfRuns() > 0,
             "NumberOfRuns must be > 0 (tutorial branches)");
         Require(!p.EnableFtues, "FTUEs must be off");
 
@@ -278,7 +246,8 @@ public static class VeteranProfile
         {
             characters++;
             CharacterStats? cs = p.GetStatsForCharacter(c.Id);
-            Require(cs != null && cs.MaxAscension == 10,
+            Require(cs != null && cs.MaxAscension == 10
+                && cs.StandardStats.TotalWins + cs.StandardStats.TotalLosses > 0,
                 "character stats incomplete: " + c.Id.Entry);
         }
         Require(unlock.Characters.Count() == characters, "not every character is unlocked");
