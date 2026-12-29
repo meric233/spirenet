@@ -46,6 +46,25 @@ public static class VeteranProfile
     public static int EncounterCount { get; private set; }
     public static int ActCount { get; private set; }
 
+    // v0.115.0 made these save-profile accessors non-public. They are part of
+    // the game's own ProgressState/CharacterStats data contract but are no
+    // longer visible to a Plain-reference project at compile time.
+    private static int GetProfileInt(object owner, string name)
+    {
+        PropertyInfo property = owner.GetType().GetProperty(
+            name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+            ?? throw new MissingMemberException(owner.GetType().FullName, name);
+        return Convert.ToInt32(property.GetValue(owner));
+    }
+
+    private static void SetProfileInt(object owner, string name, int value)
+    {
+        PropertyInfo property = owner.GetType().GetProperty(
+            name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+            ?? throw new MissingMemberException(owner.GetType().FullName, name);
+        property.SetValue(owner, value);
+    }
+
     /// <summary>Builds the profile, installs it as SaveManager.Instance.Progress, asserts the invariants and intercepts progress writes.</summary>
     public static void Install()
     {
@@ -112,8 +131,8 @@ public static class VeteranProfile
         foreach (CharacterModel c in characters)
         {
             CharacterStats cs = p.GetOrCreateCharacterStats(c.Id);
-            cs.TotalWins = 1;
-            cs.TotalLosses = 1;
+            SetProfileInt(cs, "TotalWins", 1);
+            SetProfileInt(cs, "TotalLosses", 1);
             cs.MaxAscension = 10;
             cs.PreferredAscension = 10;
         }
@@ -165,7 +184,7 @@ public static class VeteranProfile
         SaveManager.Instance.Progress = p;
         Restores++;
         // Cheap per-reset subset of the invariants (the full set is asserted at boot on the same snapshot).
-        if (p.NumberOfRuns <= 0 || p.EnableFtues || p.Epochs.Count < EpochCount)
+        if (GetProfileInt(p, "NumberOfRuns") <= 0 || p.EnableFtues || p.Epochs.Count < EpochCount)
         {
             throw new InvalidOperationException("Veteran profile invariants broken after restore.");
         }
@@ -215,7 +234,8 @@ public static class VeteranProfile
         UnlockState unlock = new UnlockState(p);
         Require(unlock.EpochUnlockCount() == epochs.Count, $"UnlockState epochs {unlock.EpochUnlockCount()} != {epochs.Count}");
         Require(unlock.IsEpochRevealed<NeowEpoch>(), "NeowEpoch not revealed (StartedWithNeow would be false)");
-        Require(unlock.NumberOfRuns > 0 && p.NumberOfRuns > 0, "NumberOfRuns must be > 0 (tutorial branches)");
+        Require(unlock.NumberOfRuns > 0 && GetProfileInt(p, "NumberOfRuns") > 0,
+            "NumberOfRuns must be > 0 (tutorial branches)");
         Require(!p.EnableFtues, "FTUEs must be off");
 
         int acts = 0;
@@ -244,7 +264,9 @@ public static class VeteranProfile
         {
             characters++;
             CharacterStats? cs = p.GetStatsForCharacter(c.Id);
-            Require(cs != null && cs.MaxAscension == 10 && cs.TotalWins + cs.TotalLosses > 0, "character stats incomplete: " + c.Id.Entry);
+            Require(cs != null && cs.MaxAscension == 10
+                && GetProfileInt(cs, "TotalWins") + GetProfileInt(cs, "TotalLosses") > 0,
+                "character stats incomplete: " + c.Id.Entry);
         }
         Require(unlock.Characters.Count() == characters, "not every character is unlocked");
         Require(unlock.SharedAncients.Count() == ModelDb.AllSharedAncients.Count(), "not every shared ancient is unlocked");
