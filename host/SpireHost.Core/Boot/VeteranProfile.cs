@@ -51,18 +51,57 @@ public static class VeteranProfile
     // longer visible to a Plain-reference project at compile time.
     private static int GetProfileInt(object owner, string name)
     {
-        PropertyInfo property = owner.GetType().GetProperty(
-            name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
-            ?? throw new MissingMemberException(owner.GetType().FullName, name);
-        return Convert.ToInt32(property.GetValue(owner));
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        PropertyInfo? property = owner.GetType().GetProperty(name, flags);
+        if (property != null)
+        {
+            return Convert.ToInt32(property.GetValue(owner));
+        }
+        FieldInfo? field = owner.GetType().GetField(name, flags)
+            ?? owner.GetType().GetField($"<{name}>k__BackingField", flags);
+        if (field != null)
+        {
+            return Convert.ToInt32(field.GetValue(owner));
+        }
+        MethodInfo? getter = owner.GetType().GetMethod($"get_{name}", flags)
+            ?? owner.GetType().GetMethod($"Get{name}", flags, Type.EmptyTypes);
+        if (getter != null)
+        {
+            return Convert.ToInt32(getter.Invoke(owner, null));
+        }
+        string members = string.Join(", ", owner.GetType()
+            .GetMembers(flags)
+            .Where(m => m.Name.Contains("Win", StringComparison.OrdinalIgnoreCase)
+                || m.Name.Contains("Loss", StringComparison.OrdinalIgnoreCase)
+                || m.Name.Contains("Run", StringComparison.OrdinalIgnoreCase))
+            .Select(m => m.MemberType + ":" + m.Name));
+        throw new MissingMemberException($"{owner.GetType().FullName}.{name}; candidates: {members}");
     }
 
     private static void SetProfileInt(object owner, string name, int value)
     {
-        PropertyInfo property = owner.GetType().GetProperty(
-            name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
-            ?? throw new MissingMemberException(owner.GetType().FullName, name);
-        property.SetValue(owner, value);
+        const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        PropertyInfo? property = owner.GetType().GetProperty(name, flags);
+        if (property != null)
+        {
+            property.SetValue(owner, value);
+            return;
+        }
+        FieldInfo? field = owner.GetType().GetField(name, flags)
+            ?? owner.GetType().GetField($"<{name}>k__BackingField", flags);
+        if (field != null)
+        {
+            field.SetValue(owner, value);
+            return;
+        }
+        MethodInfo? setter = owner.GetType().GetMethod($"set_{name}", flags)
+            ?? owner.GetType().GetMethod($"Set{name}", flags, new[] { typeof(int) });
+        if (setter != null)
+        {
+            setter.Invoke(owner, setter.GetParameters().Length == 0 ? null : new object?[] { value });
+            return;
+        }
+        throw new MissingMemberException(owner.GetType().FullName, name);
     }
 
     /// <summary>Builds the profile, installs it as SaveManager.Instance.Progress, asserts the invariants and intercepts progress writes.</summary>
