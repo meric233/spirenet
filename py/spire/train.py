@@ -89,6 +89,7 @@ from .metrics import (
     win_decision_percentiles,
 )
 from .critic import CriticConfig, carries_hidden, training_reset_flags
+from .drift_freeze import install_frozen_tokenizer
 from .model import PRESETS, ModelConfig, SpireNet, model_config_dict
 from .pipes import new_mux
 from .plans import PlanLibrary, merge_plan_reports
@@ -351,6 +352,7 @@ class TrainConfig:
     dashboard_interval_s: float = 0.0  # > 0: the supervisor rewrites <run>/dashboard.html this often (and at the end)
     run_start: int = 0  # set by the supervisor: number of starts of this run (1 = fresh); seeds the episode streams
     resume_from: str = ""  # --resume-from: checkpoint to resume from instead of ckpt/latest.pt (e.g. a crash-*.pt)
+    drift_tokenizer_checkpoint: str = ""  # freeze only this checkpoint's pre-Transformer encoder; Transformer/policy start fresh
     migrate_public_history: bool = False  # one-time CLI migration; never persisted as a resume default
     migrate_seat_symmetry: bool = False  # one-time CLI migration; never persisted as a resume default
     migrate_coop_features: bool = False  # one-time Stage B migration; cleared in persisted resume config
@@ -910,6 +912,8 @@ def config_dict(cfg: TrainConfig) -> dict[str, Any]:
         del d["ppo"]["plans"]
     if not cfg.learner.pipeline_prepare:  # a run without the pipelined prepare has the config.json of tree p5
         del d["learner"]["pipeline_prepare"]
+    if not cfg.drift_tokenizer_checkpoint:
+        del d["drift_tokenizer_checkpoint"]
     if not cfg.learner.replica_device:  # a run on one learner card has the config.json of tree p7b
         del d["learner"]["replica_device"]
     if cfg.learner.acting_weights == "online":  # actors acting with the online weights: the config.json of tree p9
@@ -1471,6 +1475,10 @@ def _learner_loop(cfg_d: dict[str, Any], channels: list[tuple[RingSpec, Conn]] |
         ppo = dataclasses.replace(ppo, exit_dir=str(run_dir / ppo.exit_dir))
     net = build_net(cfg, tok, catalog)
     net.bag_atomic = ls.bag_atomic
+    drift_manifest: dict[str, Any] | None = None
+    if cfg.drift_tokenizer_checkpoint:
+        drift_manifest = install_frozen_tokenizer(
+            net, cfg.drift_tokenizer_checkpoint, vocab=vocab, catalog=catalog)
     if ls.compile:
         import torch._dynamo as dynamo
         dynamo.config.recompile_limit = max(dynamo.config.recompile_limit, 64)
@@ -1547,6 +1555,8 @@ def _learner_loop(cfg_d: dict[str, Any], channels: list[tuple[RingSpec, Conn]] |
             f"{src}: tokenizer {INPUTS2_KEYS} {[getattr(saved_tok, k) for k in INPUTS2_KEYS]} != the run's " \
             f"{[getattr(want, k) for k in INPUTS2_KEYS]}" + ("" if cfg.migrate_inputs2 else " (--migrate-inputs2?)")
     extra = checkpoint_extra(cfg, vocab, catalog)
+    if drift_manifest is not None:
+        extra["drift_frozen_tokenizer"] = drift_manifest
     state.update(learner=learner, ckpt=str(ckpt), extra=extra)
     if os.environ.get("SPIRE_TEST_LEARNER_FAIL_AT"):  # tests: make the learner die after N updates
         fail_at = int(os.environ["SPIRE_TEST_LEARNER_FAIL_AT"])
