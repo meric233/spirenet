@@ -45,6 +45,7 @@ from .tokenize import (CALC_ENTS, CYCLE_BAN_SLOTS, HISTORY_ROWS, HISTORY_STATS, 
                        SYMLOG_CLIP, Batch, BatchShape, EncodedBatch, Ent, FeatureDecoder, Mode, Sample, TokenLayout,
                        Tokenizer, history_width)
 from .critic import CriticConfig, CriticTower, crit_width
+from .private_tokens import PrivateTokenEncoder
 from .class_deck_mech import ClassDeckMechModule
 from .class_mech import ClassMech
 from .crystal_mech import CrystalMechModule
@@ -118,6 +119,7 @@ class ModelConfig:
     critic: CriticConfig | None = None
     """The training-only critic tower (notes/critic/contract.md 2.2), ``SpireNet.critic``; never in ``forward``.
     Absent (None) = the network of tree p4: no key in :func:`model_config_dict`, no parameter, the same RNG path."""
+    private_tokens: int = 0
     value_bins: int = 0
     """p12: HL-Gauss distributional value head bin count (0 = scalar value_head, omitted from model_config_dict)."""
     value_vmin: float = -0.5
@@ -183,6 +185,8 @@ def model_config_dict(config: ModelConfig) -> dict[str, Any]:
     d = asdict(config)
     if config.critic is None:
         del d["critic"]
+    if config.private_tokens == 0:
+        del d["private_tokens"]
     if config.value_bins == 0:
         for k in ("value_bins", "value_vmin", "value_vmax", "value_sigma"):
             del d[k]
@@ -564,6 +568,9 @@ class SpireNet(nn.Module):
         if config.critic is not None:
             with torch.random.fork_rng(devices=[]):
                 self.critic = CriticTower(config.critic, d, c, config.init_std)
+        self.private_tokens: PrivateTokenEncoder | None = None
+        if config.private_tokens > 0:
+            self.private_tokens = PrivateTokenEncoder(d, config.d_id, config.private_tokens)
         # Zero-init Plan Token embeddings (review-1125.md §10b):
         # only instantiated when plan_slots > 0; zero RNG impact when off or on, exact 0.0 delta at Step 0.
         if config.plan_slots > 0:
@@ -970,6 +977,14 @@ class SpireNet(nn.Module):
             ban_delta = self.ban_cond_proj(ban_feat).to(c.dtype)
             c = torch.where(has_ban, c + ban_delta, c)
         h = self.in_norm(P_tok).view(B, T, d)
+        if self.private_tokens is not None and "private_records" in batch:
+            private_mask = batch["private_mask"].bool()
+            private_h = self.private_tokens(batch["private_records"], private_mask, table)
+            assert private_h.shape[1] == self.config.private_tokens
+            h = torch.cat([h, private_h.to(h.dtype)], dim=1)
+            tok_mask = torch.cat([tok_mask, private_mask], dim=1)
+            T += private_h.shape[1]
+            BT = B * T
         pre_global_delta: Tensor | None = None
         if self.history_proj is not None:
             # A separate residual preserves every original matrix shape and operation at migration.
