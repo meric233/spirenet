@@ -105,6 +105,7 @@ from .taste import Taste, TasteStats, load_table
 from .tactical_mech import require_localization_tables
 from .removal import CLASSES as REMOVAL_CLASSES, load_rule
 from .vocab import Catalog, Vocab, make_synthetic_catalog, make_synthetic_vocab
+from .private_tokens import StaticPackSource
 
 REPO = Path(__file__).resolve().parents[2]
 FAKE_HOST_SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "fake_spirehost.py"
@@ -353,6 +354,7 @@ class TrainConfig:
     run_start: int = 0  # set by the supervisor: number of starts of this run (1 = fresh); seeds the episode streams
     resume_from: str = ""  # --resume-from: checkpoint to resume from instead of ckpt/latest.pt (e.g. a crash-*.pt)
     drift_tokenizer_checkpoint: str = ""  # freeze only this checkpoint's pre-Transformer encoder; Transformer/policy start fresh
+    drift_private_pack: str = ""  # optional NPZ for teacher-only fixed-capacity private actor records
     migrate_public_history: bool = False  # one-time CLI migration; never persisted as a resume default
     migrate_seat_symmetry: bool = False  # one-time CLI migration; never persisted as a resume default
     migrate_coop_features: bool = False  # one-time Stage B migration; cleared in persisted resume config
@@ -914,6 +916,8 @@ def config_dict(cfg: TrainConfig) -> dict[str, Any]:
         del d["learner"]["pipeline_prepare"]
     if not cfg.drift_tokenizer_checkpoint:
         del d["drift_tokenizer_checkpoint"]
+    if not cfg.drift_private_pack:
+        del d["drift_private_pack"]
     if not cfg.learner.replica_device:  # a run on one learner card has the config.json of tree p7b
         del d["learner"]["replica_device"]
     if cfg.learner.acting_weights == "online":  # actors acting with the online weights: the config.json of tree p9
@@ -1241,13 +1245,15 @@ def actor_main(cfg_d: dict[str, Any], slot: int, incarnation: int, channel: tupl
     # the critic tower (notes/critic/contract.md 1.2, 3): this training actor alone sets RESET bit 10, on hosts
     # made with training_hidden, and its tokenizer accepts (and never reads) the hidden table
     critic = cfg.ppo.critic is not None
+    private_on = bool(cfg.drift_private_pack)
     reset_flags = (
         a.reset_flags
         | (int(ResetFlag.STRUCTURED_REFS) if cfg.tokenizer.structured_obs else 0)
         | (int(ResetFlag.PUBLIC_INPUTS_V2) if cfg.tokenizer.public_inputs_v2 else 0)
     )
-    if critic:
-        assert cfg.ppo.critic is not None and cfg.model.config().critic is not None
+    if critic or private_on:
+        if critic:
+            assert cfg.ppo.critic is not None and cfg.model.config().critic is not None
         reset_flags = training_reset_flags(reset_flags)
         tok.allow_hidden = True
     device = select_device(a.devices[slot % len(a.devices)] if a.devices else a.device)
@@ -1307,6 +1313,9 @@ def actor_main(cfg_d: dict[str, Any], slot: int, incarnation: int, channel: tupl
                                  exclude=excluded_seeds,
                                  weights_file=run_dir / "sampling.active.json",
                                  poll_s=min(10.0, cfg.sampling_poll_s))
+        if cfg.drift_private_pack:
+            pack = np.load(cfg.drift_private_pack)
+            sampler = StaticPackSource(sampler, pack["private_records"], pack["private_mask"])
 
         def on_report(rep: dict[str, Any]) -> None:
             rep["weight_loads"] = policy.weight_loads
@@ -1360,7 +1369,7 @@ def actor_main(cfg_d: dict[str, Any], slot: int, incarnation: int, channel: tupl
         hosts = make_hosts(lay.hosts, lay.n_hosts, seed=(cfg.seed * 100 + slot) * 100 + incarnation,
                            log_dir=run_dir / "host-logs", name=f"a{slot}",
                            expected_hashes=(vocab.hash, catalog.hash if catalog is not None else 0)
-                           if cfg.hosts.real else None, training_hidden=critic)
+                           if cfg.hosts.real else None, training_hidden=critic or private_on)
         # its own generator (the policy's random stream stays the one of a run without taste)
         # the taste hash key: with the env id and the env's episode count it names every episode of the run uniquely
         taste = (Taste(cfg.ppo.taste, vocab, (cfg.ppo.taste.seed, cfg.seed, cfg.run_start, slot, incarnation))

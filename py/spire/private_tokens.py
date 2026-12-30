@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import torch
 from torch import nn
+from dataclasses import replace
+import numpy as np
 
 
 class RecordKind:
@@ -76,3 +78,24 @@ class PrivateTokenEncoder(nn.Module):
         x = self.identity(identity_table.detach()[row])
         x = x + self.kind(kind) + self.group(group) + self.ordinal(ordinal) + self.depth(depth)
         return self.norm(x) * mask.unsqueeze(-1).to(x.dtype)
+
+
+class StaticPackSource:
+    """Attach one prebuilt teacher pack to every job from an episode source."""
+
+    def __init__(self, inner, records: np.ndarray, mask: np.ndarray) -> None:
+        self.inner = inner
+        self.records = np.asarray(records, dtype=np.int64)
+        self.mask = np.asarray(mask, dtype=np.bool_)
+        if self.records.ndim != 2 or self.records.shape[1] != 5 or self.mask.shape != (self.records.shape[0],):
+            raise ValueError("invalid teacher pack shapes")
+
+    def next_job(self, env_id: int):
+        job = self.inner.next_job(env_id)
+        if job is None:
+            return None
+        return replace(job, private_records=self.records.copy(), private_mask=self.mask.copy())
+
+    @property
+    def exhausted(self):
+        return self.inner.exhausted
