@@ -29,17 +29,24 @@ public static class PrivilegeProbe
 
         public void OnEpisodeStart(RunContext ctx)
         {
-            Result = new
+            try
             {
-                character = ctx.Spec.Character,
-                ascension = ctx.Spec.Ascension,
-                seed = ctx.Seed,
-                bags = new[]
+                Result = new
                 {
-                    ReadBag("player", ctx.LocalPlayer.RelicGrabBag, ctx),
-                    ReadBag("shared", ctx.Run.SharedRelicGrabBag, ctx),
-                },
-            };
+                    character = ctx.Spec.Character,
+                    ascension = ctx.Spec.Ascension,
+                    seed = ctx.Seed,
+                    bags = new[]
+                    {
+                        ReadBag("player", ctx.LocalPlayer.RelicGrabBag, ctx),
+                        ReadBag("shared", ctx.Run.SharedRelicGrabBag, ctx),
+                    },
+                };
+            }
+            catch (Exception e)
+            {
+                Result = new { error = e.GetBaseException().ToString() };
+            }
         }
 
         public void OnDecision(RunContext ctx, Decision decision, int chosen, bool auto) { }
