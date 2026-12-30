@@ -753,11 +753,27 @@ class TorchPolicy:
         return cap
 
     def launch(self, samples: Sequence[Sample], n_actions: np.ndarray, rng: np.random.Generator | None = None,
-               greedy_rows: np.ndarray | None = None, crit: np.ndarray | None = None) -> _Launched:
+               greedy_rows: np.ndarray | None = None, crit: np.ndarray | None = None,
+               private: tuple[np.ndarray, np.ndarray] | None = None) -> _Launched:
         if self.stream is not None:
             with torch.cuda.stream(self.stream):
-                return self._launch(samples, rng, greedy_rows, crit)
-        return self._launch(samples, rng, greedy_rows, crit)
+                return self._launch(samples, rng, greedy_rows, crit, private)
+        return self._launch(samples, rng, greedy_rows, crit, private)
+
+    def _private_tensors(self, private: tuple[np.ndarray, np.ndarray] | None, n: int,
+                         batch: int) -> tuple[torch.Tensor, torch.Tensor] | None:
+        """Pad one launch's teacher records into graph-sized int64/bool tensors."""
+        if private is None:
+            return None
+        records, mask = private
+        assert records.ndim == 3 and records.shape[0] == n and records.shape[2] == 5
+        assert mask.shape == records.shape[:2] and mask.dtype == np.bool_
+        width = records.shape[1]
+        padded_records = torch.zeros((batch, width, 5), dtype=torch.long)
+        padded_mask = torch.zeros((batch, width), dtype=torch.bool)
+        padded_records[:n] = torch.from_numpy(records.astype(np.int64, copy=False))
+        padded_mask[:n] = torch.from_numpy(mask)
+        return padded_records, padded_mask
 
     def _crit_rows(self, crit: np.ndarray | None, n: int, batch: int) -> np.ndarray | None:
         """The (batch, 2 + K) CRIT input of a launch of ``n`` frames (rows n.. = graph padding); None without the
@@ -771,7 +787,8 @@ class TorchPolicy:
         return out
 
     def _launch(self, samples: Sequence[Sample], rng: np.random.Generator | None = None,
-                greedy_rows: np.ndarray | None = None, crit: np.ndarray | None = None) -> _Launched:
+                greedy_rows: np.ndarray | None = None, crit: np.ndarray | None = None,
+                private: tuple[np.ndarray, np.ndarray] | None = None) -> _Launched:
         t0 = time.perf_counter_ns()
         n = len(samples)
         kinds_row = np.fromiter((s.raw[0, self._kind_slot] for s in samples), np.int64, n)
@@ -792,6 +809,9 @@ class TorchPolicy:
             crit_b = self._crit_rows(crit, n, shape.batch)
             if crit_b is not None:
                 batch["crit"] = torch.from_numpy(crit_b)
+            private_b = self._private_tensors(private, n, shape.batch)
+            if private_b is not None:
+                batch["private_records"], batch["private_mask"] = private_b
             free = self._staging.setdefault(shape, [])
             stage = free.pop() if free else {
                 **{k: torch.empty_like(v, pin_memory=True) for k, v in batch.items()},
@@ -816,6 +836,9 @@ class TorchPolicy:
             return _Launched(host, ev, shape, stage, t1 - t0, time.perf_counter_ns() - t1, exploration, choices, combat, rng,
                              greedy_rows, pot_eps, pot_mask)
         batch = self.tok.collate(samples)
+        private_b = self._private_tensors(private, n, n)
+        if private_b is not None:
+            batch["private_records"], batch["private_mask"] = private_b
         t1 = time.perf_counter_ns()
         lv = self._eager(batch, self._crit_rows(crit, n, n))
         na_out = lv.shape[1] - self._n_out
