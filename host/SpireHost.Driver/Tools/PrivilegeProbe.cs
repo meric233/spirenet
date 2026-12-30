@@ -80,12 +80,17 @@ public static class PrivilegeProbe
         };
         var observer = new Observer();
         var driver = new RunDriver(session);
-        driver.Run(spec, new StopPolicy(), new EpisodeOptions
+        EpisodeResult result = driver.Run(spec, new StopPolicy(), new EpisodeOptions
         {
             AutoSingle = true, AutoGold = true, ComputeSignatures = false,
             RecordActions = false, MaxPolicyDecisions = 1,
         }, observer);
-        HostIo.Out.WriteLine(JsonSerializer.Serialize(observer.Result ?? new { error = "no state" }));
+        object output = observer.Result ?? new
+        {
+            error = "no state", outcome = result.Outcome.ToString(),
+            abort_reason = result.Abort?.Reason.ToString(), abort_detail = result.Abort?.Detail,
+        };
+        HostIo.Out.WriteLine(JsonSerializer.Serialize(output));
         return observer.Result == null ? 4 : 0;
     }
 }
