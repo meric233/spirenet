@@ -27,6 +27,12 @@ def relic_group(bag: int, rarity: int, back: bool) -> int:
     return 1 + ((bag * 8 + rarity) * 2 + int(back))
 
 
+def encounter_group(act_offset: int, category: int) -> int:
+    """Stable group for one prepared list in one act."""
+    assert 0 <= act_offset < 16 and 1 <= category <= 7
+    return 16 + act_offset * 8 + category
+
+
 def pack_records(records, max_tokens: int) -> tuple[torch.Tensor, torch.Tensor]:
     """Pad records into the fixed teacher input shape (P, 5)."""
     if max_tokens <= 0 or len(records) > max_tokens:
