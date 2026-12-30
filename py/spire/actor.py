@@ -1071,6 +1071,8 @@ class _Env:
     frame: Frame | None = None  # OBS frame awaiting a decision
     private_records: np.ndarray | None = None  # teacher-only (P, 5) int record pack for this frame
     private_mask: np.ndarray | None = None  # teacher-only (P,) valid-record mask
+    private_base_records: np.ndarray | None = None  # static act/relic pack; draw tokens refresh per frame
+    private_base_mask: np.ndarray | None = None
     t_ready: int = 0  # perf_counter_ns when it became ready
     t_sent: int = 0
     deadline: float = 0.0  # monotonic seconds
@@ -2026,6 +2028,24 @@ class Actor:
                 cc["hdraw_rows"] += sum(0 if f.hdraw is None else int(f.hdraw.shape[0]) for f in frames)
                 cc["rows_kept"] += int(crit[:, 1].sum())
                 cc["truncated"] += sum(truncated(f, c) for f, c in zip(frames, crit))
+        # Refresh the draw-order portion while retaining static act/relic records.
+        for env, frame in zip(ready, frames):
+            if env.private_base_records is None or env.private_base_mask is None:
+                continue
+            records = env.private_base_records.copy()
+            mask = env.private_base_mask.copy()
+            if frame.hdraw is not None:
+                cards = frame.table(Table.CARDS)
+                card_offset, _ = tok.layout.regions["card"]
+                draw = sorted(
+                    (int(pos), card_offset + int(cards[int(owner), int(CardCol.CARD_ID)]))
+                    for seat, pos, owner in frame.hdraw if int(seat) == 0)
+                free = np.flatnonzero(~mask)
+                for ordinal, (_, identity) in enumerate(draw[:len(free)]):
+                    at = int(free[ordinal])
+                    records[at] = (identity, 1, 1, ordinal, ordinal)
+                    mask[at] = True
+            env.private_records, env.private_mask = records, mask
         private = None
         if any(e.private_records is not None for e in ready):
             if not all(e.private_records is not None and e.private_mask is not None for e in ready):
@@ -2602,6 +2622,8 @@ class Actor:
                 self.gym.explorer.begin(env.env_id, job.characters)
             env.private_records = job.private_records
             env.private_mask = job.private_mask
+            env.private_base_records = None if job.private_records is None else job.private_records.copy()
+            env.private_base_mask = None if job.private_mask is None else job.private_mask.copy()
             self.counters.episodes_started += 1
             try:
                 env.host.send_reset(job.reset_cmd(self.cfg.reset_flags, self.cfg.max_episode_decisions))
