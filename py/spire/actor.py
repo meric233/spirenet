@@ -219,6 +219,8 @@ class EpisodeJob:
     ascension: int = 0
     seed: str | None = None  # 12-character game seed; None = the host draws one
     seed_id: str = ""  # panel entry id (eval) / free-form tag
+    private_records: np.ndarray | None = None  # teacher-only fixed-capacity records at reset
+    private_mask: np.ndarray | None = None  # teacher-only validity mask
 
     def __post_init__(self) -> None:
         assert self.lineup == canonical_lineup(self.lineup), "EpisodeJob needs canonical seat order"
@@ -2598,6 +2600,8 @@ class Actor:
                 self.taste.begin(env.env_id, job.characters)
             if self.gym is not None and self.gym.explorer is not None and env.scout:
                 self.gym.explorer.begin(env.env_id, job.characters)
+            env.private_records = job.private_records
+            env.private_mask = job.private_mask
             self.counters.episodes_started += 1
             try:
                 env.host.send_reset(job.reset_cmd(self.cfg.reset_flags, self.cfg.max_episode_decisions))
