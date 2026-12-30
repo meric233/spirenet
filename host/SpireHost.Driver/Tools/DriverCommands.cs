@@ -80,6 +80,9 @@ public static class DriverCommands
             case "driver-info":
                 exitCode = DriverInfo(session, a);
                 return true;
+            case "priv-probe":
+                exitCode = PrivilegeProbe.Run(session, a);
+                return true;
             case "selftest-driver":
                 exitCode = DriverSelfTest.Run(session, a);
                 return true;
@@ -94,7 +97,7 @@ public static class DriverCommands
 
     public static bool IsRunLevelCommand(Args a)
     {
-        return a.Command is "fuzz-runs" or "replay-run" or "determinism" or "driver-info" or "selftest-driver" or "selftest-mp";
+        return a.Command is "fuzz-runs" or "replay-run" or "determinism" or "driver-info" or "priv-probe" or "selftest-driver" or "selftest-mp";
     }
 
     /// <summary>Adds the module counters of one episode to a running total ("_max" keys: maximum, everything else: sum).</summary>
