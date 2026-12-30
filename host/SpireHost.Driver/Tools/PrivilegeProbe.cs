@@ -57,14 +57,13 @@ public static class PrivilegeProbe
     private static object ReadBag(string scope, RelicGrabBag bag, RunContext ctx)
     {
         Type t = typeof(RelicGrabBag);
-        var available = t.GetMethod("GetAvailableDeque", BindingFlags.Static | BindingFlags.NonPublic)
-            ?? throw new MissingMethodException("RelicGrabBag.GetAvailableDeque");
+        var deques = t.GetField("_deques", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(bag) as IDictionary
+            ?? throw new MissingFieldException("RelicGrabBag._deques");
         var rows = new List<object>();
         foreach (RelicRarity rarity in Enum.GetValues<RelicRarity>())
         {
             if (rarity is RelicRarity.None or RelicRarity.Starter) continue;
-            Func<RelicModel, bool> any = _ => true;
-            var deque = available.Invoke(null, new object[] { bag, rarity, ctx.Run, any }) as List<RelicModel>;
+            var deque = deques[rarity] as List<RelicModel>;
             if (deque == null) continue;
             rows.Add(new
             {
