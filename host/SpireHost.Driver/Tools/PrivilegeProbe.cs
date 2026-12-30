@@ -41,6 +41,7 @@ public static class PrivilegeProbe
                         ReadBag("player", ctx.LocalPlayer.RelicGrabBag, ctx),
                         ReadBag("shared", ctx.Run.SharedRelicGrabBag, ctx),
                     },
+                    acts = ReadActs(ctx),
                 };
             }
             catch (Exception e)
@@ -52,6 +53,44 @@ public static class PrivilegeProbe
         public void OnDecision(RunContext ctx, Decision decision, int chosen, bool auto) { }
         public void OnTerminalState(RunContext ctx, EpisodeResult provisional) { }
         public void OnEpisodeEnd(EpisodeResult result) { }
+    }
+
+    private static object[] ReadActs(RunContext ctx)
+    {
+        var output = new List<object>();
+        var roomsField = typeof(MegaCrit.Sts2.Core.Models.ActModel).GetField("_rooms",
+            BindingFlags.Instance | BindingFlags.NonPublic);
+        foreach (var act in ctx.Run.Acts)
+        {
+            object? rooms = roomsField?.GetValue(act);
+            if (rooms == null) continue;
+            Type rt = rooms.GetType();
+            object? Field(string name) => rt.GetField(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)?.GetValue(rooms);
+            string[] Names(object? items)
+            {
+                if (items is AbstractModel single) return new[] { single.Id.Entry };
+                if (items is not IEnumerable e) return Array.Empty<string>();
+                var names = new List<string>();
+                foreach (object? item in e)
+                {
+                    if (item is AbstractModel model) names.Add(model.Id.Entry);
+                }
+                return names.ToArray();
+            }
+            var bosses = new List<string>(Names(Field("Boss")));
+            string[] second = Names(Field("SecondBoss"));
+            if (second.Length > 0) bosses.AddRange(second);
+            output.Add(new
+            {
+                act = act.Id.Entry,
+                normal = Names(Field("normalEncounters")),
+                elite = Names(Field("eliteEncounters")),
+                bosses,
+                events = Names(Field("events")),
+                ancients = Names(Field("Ancient")),
+            });
+        }
+        return output.ToArray();
     }
 
     private static object ReadBag(string scope, RelicGrabBag bag, RunContext ctx)
