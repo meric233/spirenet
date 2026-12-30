@@ -6,6 +6,44 @@ import torch
 from torch import nn
 
 
+class RecordKind:
+    PAD = 0
+    DRAW = 1
+    ENCOUNTER = 2
+    RELIC = 3
+
+
+class EncounterGroup:
+    NORMAL = 1
+    ELITE = 2
+    BOSS = 3
+    EVENT = 4
+    ANCIENT = 5
+
+
+def relic_group(bag: int, rarity: int, back: bool) -> int:
+    """Stable group code for one v0.115 player/shared relic deque."""
+    assert bag in (0, 1) and 0 <= rarity < 8
+    return 1 + ((bag * 8 + rarity) * 2 + int(back))
+
+
+def pack_records(records, max_tokens: int) -> tuple[torch.Tensor, torch.Tensor]:
+    """Pad records into the fixed teacher input shape (P, 5)."""
+    if max_tokens <= 0 or len(records) > max_tokens:
+        raise ValueError("private record count exceeds configured capacity")
+    packed = torch.zeros((max_tokens, 5), dtype=torch.long)
+    mask = torch.zeros(max_tokens, dtype=torch.bool)
+    for i, record in enumerate(records):
+        identity, kind, group, ordinal, depth = record
+        if kind not in (RecordKind.DRAW, RecordKind.ENCOUNTER, RecordKind.RELIC):
+            raise ValueError(f"invalid private record kind {kind}")
+        if min(identity, group, ordinal, depth) < 0:
+            raise ValueError("private record fields must be non-negative")
+        packed[i] = torch.tensor((identity, kind, group, ordinal, depth), dtype=torch.long)
+        mask[i] = True
+    return packed, mask
+
+
 class PrivateTokenEncoder(nn.Module):
     """Map structured private records to extra Transformer input tokens."""
 
