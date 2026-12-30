@@ -66,6 +66,7 @@ public static class PrivilegeProbe
             if (rooms == null) continue;
             Type rt = rooms.GetType();
             object? Field(string name) => rt.GetField(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)?.GetValue(rooms);
+            object? Prop(string name) => rt.GetProperty(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)?.GetValue(rooms);
             string[] Names(object? items)
             {
                 if (items is AbstractModel single) return new[] { single.Id.Entry };
@@ -77,8 +78,8 @@ public static class PrivilegeProbe
                 }
                 return names.ToArray();
             }
-            var bosses = new List<string>(Names(Field("Boss")));
-            string[] second = Names(Field("SecondBoss"));
+            var bosses = new List<string>(Names(Prop("Boss")));
+            string[] second = Names(Prop("SecondBoss"));
             if (second.Length > 0) bosses.AddRange(second);
             output.Add(new
             {
@@ -87,7 +88,7 @@ public static class PrivilegeProbe
                 elite = Names(Field("eliteEncounters")),
                 bosses,
                 events = Names(Field("events")),
-                ancients = Names(Field("Ancient")),
+                ancients = Names(Prop("Ancient")),
             });
         }
         return output.ToArray();
