@@ -1067,6 +1067,8 @@ class _Env:
     cycle: CycleBan | None = None
     job: EpisodeJob | None = None
     frame: Frame | None = None  # OBS frame awaiting a decision
+    private_records: np.ndarray | None = None  # teacher-only (P, 5) int record pack for this frame
+    private_mask: np.ndarray | None = None  # teacher-only (P,) valid-record mask
     t_ready: int = 0  # perf_counter_ns when it became ready
     t_sent: int = 0
     deadline: float = 0.0  # monotonic seconds
@@ -2022,6 +2024,17 @@ class Actor:
                 cc["hdraw_rows"] += sum(0 if f.hdraw is None else int(f.hdraw.shape[0]) for f in frames)
                 cc["rows_kept"] += int(crit[:, 1].sum())
                 cc["truncated"] += sum(truncated(f, c) for f, c in zip(frames, crit))
+        private = None
+        if any(e.private_records is not None for e in ready):
+            if not all(e.private_records is not None and e.private_mask is not None for e in ready):
+                raise ValueError("private teacher records must be present for every row in a batch")
+            width = ready[0].private_records.shape[0]
+            if any(e.private_records.shape != (width, 5) or e.private_mask.shape != (width,) for e in ready):
+                raise ValueError("teacher private record packs have inconsistent fixed capacity")
+            private = (
+                np.stack([e.private_records for e in ready]).astype(np.int64, copy=False),
+                np.stack([e.private_mask for e in ready]).astype(np.bool_, copy=False),
+            )
         if not need:
             groups.append((0, len(frames), policy.launch([], n_act, **kw)))
         else:
@@ -2031,6 +2044,8 @@ class Actor:
                     kw["greedy_rows"] = greedy[lo:hi]
                 if crit is not None:
                     kw["crit"] = crit[lo:hi]
+                if private is not None:
+                    kw["private"] = (private[0][lo:hi], private[1][lo:hi])
                 h = launch_enc(enc, lo, hi, n_act[lo:hi], **kw) if launch_enc is not None else \
                     policy.launch(samples[lo:hi], n_act[lo:hi], **kw)
                 groups.append((lo, hi, h))
