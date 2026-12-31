@@ -1158,6 +1158,7 @@ class _Batch:
     finished: int = 0  # groups finished so far (they finish in launch order)
     kind: int = 0  # _PLAIN, _CHILDREN (practice children) or _SCOUTS (practice v1.1)
     crit: np.ndarray | None = None  # (frames, 2 + K) CRIT rows in batch order (a critic actor; scouts: no hidden rows)
+    private: tuple[np.ndarray, np.ndarray] | None = None  # teacher records used by this inference batch
 
 
 _PLAIN, _CHILDREN, _SCOUTS = 0, 1, 2
@@ -2073,7 +2074,8 @@ class Actor:
                 groups.append((lo, hi, h))
         clock.add(_INFER, time.perf_counter_ns() - t2)
         # refresh() may adopt new weights before this batch is finished; its logits are the old ones
-        self.inflight.append(_Batch(ready, frames, facts, samples, groups, policy.version, enc, kind=kind, crit=crit))
+        self.inflight.append(_Batch(ready, frames, facts, samples, groups, policy.version, enc, kind=kind, crit=crit,
+                                    private=private))
 
     def _finish(self, b: _Batch) -> None:
         """Wait for every remaining group of a launched batch, send the actions and record."""
@@ -2348,6 +2350,10 @@ class Actor:
                 assert out.values_c is not None and b.crit is not None, "a critic store needs the tower's values"
                 for k, i in enumerate(live):
                     extra[k]["critic"] = (out.values_c[i - lo], b.crit[i])
+            if store.private:
+                assert b.private is not None, "a private-record store needs records on its inference batch"
+                for k, i in enumerate(live):
+                    extra[k]["private"] = (b.private[0][i], b.private[1][i])
             for k, i in enumerate(live):
                 cycle = envs[i].cycle
                 stored_facts = facts[i] if cycle is None else \

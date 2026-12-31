@@ -996,10 +996,20 @@ class Learner:
 
     # ------------------------------------------------------------------ forward helpers
     def _forward(self, model: nn.Module, samples: Sequence[Any], teacher: nn.Module | None = None,
-                 crit: np.ndarray | None = None) -> dict[str, Tensor]:
+                 crit: np.ndarray | None = None,
+                 private_records: np.ndarray | None = None,
+                 private_mask: np.ndarray | None = None) -> dict[str, Tensor]:
         """``teacher``: also its logits / value on the same collated batch (``teacher_logits`` / ``teacher_value``);
         ``crit`` (the samples' CRIT rows): ``forward_critic`` instead of ``forward`` (``vc``, ``win_logit_c``)."""
-        batch = {k: v.to(self.device, non_blocking=True) for k, v in self.tokenizer.collate(samples).items()}
+        batch = self.tokenizer.collate(samples)
+        assert (private_records is None) == (private_mask is None)
+        if private_records is not None:
+            assert private_records.shape[0] == len(samples) and private_records.ndim == 3 \
+                and private_records.shape[2] == 5
+            assert private_mask is not None and private_mask.shape == private_records.shape[:2]
+            batch["private_records"] = torch.as_tensor(np.ascontiguousarray(private_records), dtype=torch.long)
+            batch["private_mask"] = torch.as_tensor(np.ascontiguousarray(private_mask), dtype=torch.bool)
+        batch = {k: v.to(self.device, non_blocking=True) for k, v in batch.items()}
         with torch.autocast(self.device.type, dtype=torch.bfloat16, enabled=self.autocast):
             out = model(batch) if crit is None else \
                 model.forward_critic(batch, torch.as_tensor(crit, device=self.device))  # type: ignore[operator]
@@ -1118,6 +1128,7 @@ class Learner:
                       if self._plan_teach else 0.0)
         cols = buckets = sizes = None
         if blk is not None:
+            assert rb.private_records is None, "teacher private records require the generic (non-fast) learner path"
             cols = self._columns(rb, reference, plan_bonus=plan_bonus, blk=blk)  # with beta > 0 (critic) update_prepared builds them again
             buckets = self.tokenizer.bucket_of(blk.counts[:, 0])  # type: ignore[attr-defined]
         else:
@@ -1243,7 +1254,8 @@ class Learner:
             for epoch in range(cfg.epochs):
                 parts = np.array_split(rows[self.rng.permutation(n_kept)], n_mb)
                 for j, mb in enumerate(parts):
-                    kl = self._minibatch(rb.samples, mb, sizes, tens, stats, epoch, rb.crit, ret_c)
+                    kl = self._minibatch(rb.samples, mb, sizes, tens, stats, epoch, rb.crit, ret_c,
+                                         rb.private_records, rb.private_mask)
                     if not self.distil and cfg.target_kl is not None and kl > cfg.target_kl:
                         early_stop = True
                         epochs_done = epoch + (j + 1) / n_mb
@@ -2037,6 +2049,11 @@ class Learner:
         only sets PPO's clipping interval and therefore does not discard behavior-policy lag.
         """
         samples = [x for s in segments for x in s.samples]
+        private = segments[0].private_records is not None
+        assert all((s.private_records is not None and s.private_mask is not None) == private for s in segments), \
+            "segments with and without teacher private records"
+        private_records = (np.concatenate([s.private_records for s in segments]) if private else None)  # type: ignore[arg-type]
+        private_mask = (np.concatenate([s.private_mask for s in segments]) if private else None)  # type: ignore[arg-type]
         values = np.empty(len(samples), np.float32)
         reference = np.empty(len(samples), np.float32) if self.cfg.decoupled_clip_anchor else None
         actions = np.concatenate([s.actions for s in segments])
@@ -2044,7 +2061,11 @@ class Learner:
         was_training = self.model.training
         self.model.eval()
         for mb in self._micro_batches(np.arange(len(samples)), self._sizes(samples)):
-            out = self._forward(self.model, [samples[i] for i in mb])
+            out = self._forward(
+                self.model, [samples[i] for i in mb],
+                private_records=None if private_records is None else private_records[mb],
+                private_mask=None if private_mask is None else private_mask[mb],
+            )
             values[mb] = out["value"].cpu().numpy()
             if reference is not None:
                 eps = None if self._exploration is None else self._exploration[kinds[mb]]
@@ -2105,7 +2126,9 @@ class Learner:
         )
 
     def _minibatch(self, samples: list[Any], mb: np.ndarray, sizes: np.ndarray | None, T: _Tensors,
-                   acc: "_Accum", epoch: int, crit: np.ndarray | None = None, ret_c: Tensor | None = None) -> float:
+                   acc: "_Accum", epoch: int, crit: np.ndarray | None = None, ret_c: Tensor | None = None,
+                   private_records: np.ndarray | None = None,
+                   private_mask: np.ndarray | None = None) -> float:
         """``crit`` / ``ret_c`` (a critic learner): the iteration's CRIT rows and the tower's targets (steps, 3)."""
         cfg = self.cfg
         assert (crit is not None) == (cfg.critic is not None) == (ret_c is not None), "CRIT and targets iff critic"
@@ -2131,8 +2154,12 @@ class Learner:
         ok = True
         for micro in self._micro_batches(mb, sizes):
             i = torch.as_tensor(micro, device=self.device)
-            out = self._forward(self.model, [samples[k] for k in micro], self.teacher,
-                                None if crit is None else crit[micro])
+            out = self._forward(
+                self.model, [samples[k] for k in micro], self.teacher,
+                None if crit is None else crit[micro],
+                None if private_records is None else private_records[micro],
+                None if private_mask is None else private_mask[micro],
+            )
             logits = out["logits"]
             legal = torch.isfinite(logits)
             eps = None if self._exploration is None else self._exploration[T.kinds[i]]

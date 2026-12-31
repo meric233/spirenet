@@ -132,6 +132,10 @@ class Segment:
     # behaviour max action probability max_a pi_beh(a|s) per step (None when the store records none;
     # used by Learner confident_unbiased_mode="state_only")
     beh_max_prob: F32 | None = None
+    # Teacher-only structured private records (T, P, 5) int32 and validity mask (T, P) bool.
+    # They travel with the decisions so PPO recomputes the same privileged policy that acted.
+    private_records: NDArray[np.int32] | None = None
+    private_mask: NDArray[np.bool_] | None = None
     # critic record (notes/critic/contract.md 3; None when the store records none): the tower's behaviour values
     # (V_WIN, V_PROG, V_SURV) per step, the side input CRIT per step, the tower's bootstrap values of s_T (zeros for
     # TERMINAL) and the component rewards (R_WIN, R_PROG, R_SURV) per step (filled at release)
@@ -337,7 +341,7 @@ class SiblingBarrier:
 class _Open:
     __slots__ = ("start", "samples", "actions", "logp", "values", "kinds", "n_legal", "versions", "t_first", "t_last",
                  "advice_row", "advice_hp", "advice_rule", "advice_sign", "t_keep", "t_add", "beh_temp",
-                 "beh_max_prob", "values_c", "crit")
+                 "beh_max_prob", "values_c", "crit", "private_records", "private_mask")
 
     def __init__(self, start: int) -> None:
         self.start = start
@@ -359,6 +363,8 @@ class _Open:
         self.beh_max_prob: list[float] = []
         self.values_c: list[NDArray[np.float32]] = []
         self.crit: list[NDArray[np.int16]] = []
+        self.private_records: list[NDArray[np.int32]] = []
+        self.private_mask: list[NDArray[np.bool_]] = []
 
     def __len__(self) -> int:
         return len(self.actions)
@@ -395,6 +401,10 @@ class _Open:
             t_add=np.asarray(self.t_add, np.float32) if taste else None,
             beh_temp=np.asarray(self.beh_temp, np.float32) if beh_temp else None,
             beh_max_prob=np.asarray(self.beh_max_prob, np.float32) if beh_max_prob else None,
+            private_records=(np.stack(self.private_records).astype(np.int32, copy=False)
+                             if self.private_records else None),
+            private_mask=(np.stack(self.private_mask).astype(np.bool_, copy=False)
+                          if self.private_mask else None),
         )
 
 
@@ -439,6 +449,7 @@ class RolloutStore:
                  config: RolloutConfig = RolloutConfig(), rewards: RewardConfig = RewardConfig(),
                  advice: bool = False, judged: bool = False, taste: bool = False, beh_temp: bool = False,
                  beh_max_prob: bool = False,
+                 private: bool = False,
                  critic_k: int = 0, record_prog: bool = False,
                  barrier: SiblingBarrier | None = None) -> None:
         """``critic_k`` > 0 (a critic run's training actor, notes/critic/contract.md 3): every step carries the
@@ -460,6 +471,7 @@ class RolloutStore:
         self.taste = taste
         self.beh_temp = beh_temp  # every step carries its behaviour temperature (spire.temperature)
         self.beh_max_prob = beh_max_prob  # every step carries max_a pi_beh(a|s) (state_only filter)
+        self.private = private  # every step carries the teacher-only record pack
         self.stats = RolloutStats()
         self.gym_stats = RolloutStats()
         self.scout_stats = RolloutStats()
@@ -568,7 +580,8 @@ class RolloutStore:
                  policy_version: int, advice: tuple[int, float] | None = None,
                  judged: tuple[int, int] | None = None, *, taste: tuple[float, float] | None = None,
                  beh_temp: float | None = None, beh_max_prob: float | None = None,
-                 critic: tuple[NDArray[np.float32], NDArray[np.int16]] | None = None) -> bool:
+                 critic: tuple[NDArray[np.float32], NDArray[np.int16]] | None = None,
+                 private: tuple[NDArray[np.integer], NDArray[np.bool_]] | None = None) -> bool:
         """Record the decision taken at a frame (``advice`` / ``judged``: its advice / habit-rule record, exactly when
         the store records them; ``critic``: the tower's values (3,) and the CRIT row (2 + K,) of the frame, exactly
         when the store records them). Returns False if the episode was dropped instead (the frame carries the
@@ -579,6 +592,13 @@ class RolloutStore:
         assert (beh_temp is not None) == self.beh_temp, "behaviour temperature given iff the store records it"
         assert (beh_max_prob is not None) == self.beh_max_prob, "behaviour max_prob given iff the store records it"
         assert (critic is not None) == self.critic, "critic record given iff the store records it"
+        assert (private is not None) == self.private, "private record given iff the store records it"
+        private_i32: tuple[NDArray[np.int32], NDArray[np.bool_]] | None = None
+        if private is not None:
+            records, mask = private
+            assert records.ndim == 2 and records.shape[1] == 5
+            assert mask.shape == (records.shape[0],) and mask.dtype == np.bool_
+            private_i32 = (np.asarray(records, dtype=np.int32), mask)
         if critic is not None:
             assert critic[0].shape == (3,) and critic[1].shape == (2 + self.critic_k,) and critic[1].dtype == np.int16
         tr = self._tracks.get(env_id)
@@ -625,6 +645,9 @@ class RolloutStore:
         if critic is not None:
             op.values_c.append(critic[0])
             op.crit.append(critic[1])
+        if private_i32 is not None:
+            op.private_records.append(private_i32[0])
+            op.private_mask.append(private_i32[1])
         tr.facts.append(facts)
         tr.n_steps += 1
         tr.stats.steps_added += 1
@@ -1055,6 +1078,8 @@ class RolloutBatch:
     t_add: F32 | None = None
     beh_temp: F32 | None = None  # Segment.beh_temp (None: the segments carry none)
     beh_max_prob: F32 | None = None  # Segment.beh_max_prob (None: the segments carry none)
+    private_records: NDArray[np.int32] | None = None  # teacher-only records, flattened like samples
+    private_mask: NDArray[np.bool_] | None = None
     # critic segments (notes/critic/contract.md 4.2; None otherwise): the tower's values and CRIT per step, the
     # component rewards, and the float64 advantages A_k / returns RET_k of the components (columns 1-3 of the
     # 4-column GAE; ``advantages`` / ``returns`` are column 0, the public stream, bit for bit today's)
@@ -1137,6 +1162,11 @@ def build_batch(segments: Sequence[Segment], gae_cfg: GAEConfig, current_version
     assert all((s.beh_temp is not None) == temp for s in segments), "segments with and without beh_temp records"
     maxp = segments[0].beh_max_prob is not None
     assert all((s.beh_max_prob is not None) == maxp for s in segments), "segments with and without beh_max_prob records"
+    private = segments[0].private_records is not None
+    assert all((s.private_records is not None and s.private_mask is not None) == private for s in segments), \
+        "segments with and without teacher private records"
+    private_records = _cat(segments, "private_records") if private else None
+    private_mask = _cat(segments, "private_mask") if private else None
     return RolloutBatch(
         samples=[x for s in segments for x in s.samples] if with_samples else [],
         actions=_cat(segments, "actions"), logp=_cat(segments, "logp"),
@@ -1164,6 +1194,8 @@ def build_batch(segments: Sequence[Segment], gae_cfg: GAEConfig, current_version
         t_add=_cat(segments, "t_add") if taste else None,
         beh_temp=_cat(segments, "beh_temp") if temp else None,
         beh_max_prob=_cat(segments, "beh_max_prob") if maxp else None,
+        private_records=private_records,
+        private_mask=private_mask,
         combat_id=combat_id,
         fork_group=fork_group,
         fork_step=fork_step,

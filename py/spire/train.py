@@ -570,6 +570,17 @@ def check_critic(cfg: TrainConfig) -> None:
     assert on == (cfg.model.config().critic is not None), "ppo.critic and model.critic come together"
     assert private_on == (cfg.model.config().private_tokens > 0), \
         "drift_private_pack and model.private_tokens come together"
+    if private_on:
+        # The generic learner path stores and replays the per-decision private pack. Practice,
+        # constructed fights and hard-case forks have bootstrap states without such a recorded pack.
+        assert not cfg.learner.fast and not cfg.learner.cuda_graphs and not cfg.learner.compile \
+            and not cfg.learner.pipeline_prepare and not cfg.learner.replica_device, \
+            "teacher private records currently require the generic, non-graphed learner path"
+        assert not cfg.ppo.recompute_values, "teacher private records do not support value recomputation yet"
+        assert cfg.ppo.exit_coef == 0.0, "teacher private records do not support ExIt yet"
+        assert not cfg.ppo.kickstart.on, "teacher private records do not support kickstart yet"
+        assert not cfg.practice.enabled and not cfg.constructed.enabled and not cfg.hard_case.on, \
+            "teacher private records do not support practice/constructed/hard-case forks yet"
     assert not cfg.migrate_critic or on, "--migrate-critic needs ppo.critic and model.critic"
     # kickstart phase 0: the teacher acts and has no tower, so no actor could store the tower's values (not built)
     assert not (on and cfg.ppo.kickstart.on and cfg.ppo.kickstart.phase == 0), \
@@ -1306,6 +1317,7 @@ def actor_main(cfg_d: dict[str, Any], slot: int, incarnation: int, channel: tupl
                              beh_temp=True,
                              beh_max_prob=(cfg.learner.confident_keep < 1.0
                                            and cfg.learner.confident_unbiased_mode == "state_only"),
+                             private=private_on,
                              critic_k=crit_cfg.draw_k if critic and crit_cfg is not None else 0,
                              record_prog=cfg.ppo.shaping_fade_updates > 0 and cfg.ppo.shaping_end_scale != 1.0,
                              barrier=barrier)
