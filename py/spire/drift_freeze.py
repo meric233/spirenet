@@ -27,6 +27,7 @@ TRAINABLE_ROOTS = frozenset({
     "val_dist", "aux_head", "critic", "plan_cond_emb", "plan_global_emb",
     "plan_post_emb", "ban_cond_proj",
     "private_tokens",
+    "critic_private_tokens",
 })
 
 

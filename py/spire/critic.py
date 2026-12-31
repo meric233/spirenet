@@ -193,19 +193,27 @@ class CriticTower(nn.Module):
         last.weight.zero_()
         last.bias.zero_()
 
-    def forward(self, h: Tensor, cond: Tensor, tok_mask: Tensor, crit: Tensor) -> tuple[Tensor, Tensor]:
+    def forward(self, h: Tensor, cond: Tensor, tok_mask: Tensor, crit: Tensor, *,
+                private_h: Tensor | None = None) -> tuple[Tensor, Tensor]:
         """``h`` (B, T, d_model) final token states, ``cond`` (B, d_cond), ``tok_mask`` (B, T), ``crit`` (B, 2 + K)
         -> ``vc`` (B, 3) float32 = (V_WIN, V_PROG, V_SURV) and the WIN logit (B,) float32."""
         B, T, _ = h.shape
         assert crit.shape == (B, crit_width(self.cfg.draw_k)), (tuple(crit.shape), B)
         x = self.crit_in(h.detach())
+        if private_h is not None:
+            # Direct/student actors use a dedicated critic-only private encoder. Unlike the
+            # public trunk h, its tokens retain gradients so its critic-only parameters learn.
+            private_x = self.crit_in(private_h)
+            x = torch.cat([x, private_x.to(x.dtype)], dim=1)
+            tok_mask = torch.cat([tok_mask, torch.ones(private_h.shape[:2], dtype=torch.bool,
+                                                       device=private_h.device)], dim=1)
         c = cond.detach()
         kind = crit[:, 0].long()
         x = torch.cat([(x[:, 0] + self.kind_emb(kind).to(x.dtype))[:, None], x[:, 1:]], 1)
         # position embedding j into the card token CRIT[2 + j] (-1 matches no token): a one-hot product, so a
         # multiset token gets the sum of its copies' positions, deterministically and with static shapes
         idx = crit[:, 2:].long()
-        hit = (idx[:, :, None] == torch.arange(T, device=idx.device)).to(x.dtype)  # (B, K, T)
+        hit = (idx[:, :, None] == torch.arange(x.shape[1], device=idx.device)).to(x.dtype)  # (B, K, T + P)
         x = x + torch.einsum("bkt,kd->btd", hit, self.pos_emb.weight.to(x.dtype))
         mask = tok_mask[:, None, None, :]
         for blk in self.blocks:
@@ -246,6 +254,9 @@ def optimizer_groups(
         if isinstance(mod, (nn.Embedding, nn.LayerNorm, nn.BatchNorm1d, nn.GroupNorm)):
             no_decay.update(id(p) for p in mod.parameters(recurse=False))
     mine = {id(p) for p in tower.parameters()}
+    cpriv = getattr(net, "critic_private_tokens", None)
+    if cpriv is not None:
+        mine.update(id(p) for p in cpriv.parameters())
     trunk: list[nn.Parameter] = []
     pv2: list[nn.Parameter] = []
     fm: list[nn.Parameter] = []
@@ -298,4 +309,8 @@ def optimizer_groups(
 
 def tower_parameters(net: nn.Module) -> set[int]:
     """ids of the tower's parameters."""
-    return {id(p) for p in getattr(net, "critic").parameters()}
+    out = {id(p) for p in getattr(net, "critic").parameters()}
+    cpriv = getattr(net, "critic_private_tokens", None)
+    if cpriv is not None:
+        out.update(id(p) for p in cpriv.parameters())
+    return out

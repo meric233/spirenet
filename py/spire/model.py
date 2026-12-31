@@ -120,6 +120,8 @@ class ModelConfig:
     """The training-only critic tower (notes/critic/contract.md 2.2), ``SpireNet.critic``; never in ``forward``.
     Absent (None) = the network of tree p4: no key in :func:`model_config_dict`, no parameter, the same RNG path."""
     private_tokens: int = 0
+    critic_private_tokens: int = 0
+    """Training-only critic input width for public actors: private records reach the critic tower but never ``forward``."""
     value_bins: int = 0
     """p12: HL-Gauss distributional value head bin count (0 = scalar value_head, omitted from model_config_dict)."""
     value_vmin: float = -0.5
@@ -163,6 +165,11 @@ class ModelConfig:
                 and self.char_expert_ff >= 0), self.char_expert_ff
         assert (self.char_experts > 0) == (self.char_expert_ff > 0), \
             "char_experts and char_expert_ff must both be > 0 or both 0"
+        assert not (self.private_tokens > 0 and self.critic_private_tokens > 0), \
+            "private_tokens (actor-visible) and critic_private_tokens (critic-only) are mutually exclusive"
+        assert self.critic_private_tokens >= 0 and isinstance(self.critic_private_tokens, int)
+        assert self.critic_private_tokens == 0 or self.critic is not None, \
+            "critic_private_tokens requires model.critic"
         assert (isinstance(self.plan_slots, int) and not isinstance(self.plan_slots, bool)
                 and 0 <= self.plan_slots <= MAX_PLAN_SLOTS), \
             f"plan_slots {self.plan_slots}: 0 <= plan_slots <= {MAX_PLAN_SLOTS}"
@@ -187,6 +194,8 @@ def model_config_dict(config: ModelConfig) -> dict[str, Any]:
         del d["critic"]
     if config.private_tokens == 0:
         del d["private_tokens"]
+    if config.critic_private_tokens == 0:
+        del d["critic_private_tokens"]
     if config.value_bins == 0:
         for k in ("value_bins", "value_vmin", "value_vmax", "value_sigma"):
             del d[k]
@@ -571,6 +580,9 @@ class SpireNet(nn.Module):
         self.private_tokens: PrivateTokenEncoder | None = None
         if config.private_tokens > 0:
             self.private_tokens = PrivateTokenEncoder(d, config.d_id, config.private_tokens)
+        self.critic_private_tokens: PrivateTokenEncoder | None = None
+        if config.critic_private_tokens > 0:
+            self.critic_private_tokens = PrivateTokenEncoder(d, config.d_id, config.critic_private_tokens)
         # Zero-init Plan Token embeddings (review-1125.md §10b):
         # only instantiated when plan_slots > 0; zero RNG impact when off or on, exact 0.0 delta at Step 0.
         if config.plan_slots > 0:
@@ -725,7 +737,12 @@ class SpireNet(nn.Module):
         condition vector and ``crit`` (B, 2 + K) (notes/critic/contract.md 2.2)."""
         assert self.critic is not None, "forward_critic needs model.critic"
         out, h, c = self._forward(batch)
-        vc, win_logit = self.critic(h, c, batch["tok_mask"], crit)
+        private_h = None
+        if self.critic_private_tokens is not None and "private_records" in batch:
+            private_mask = batch["private_mask"].bool()
+            table = torch.cat([self.ids.weight, self.static(self.ids.weight)])
+            private_h = self.critic_private_tokens(batch["private_records"], private_mask, table)
+        vc, win_logit = self.critic(h, c, batch["tok_mask"], crit, private_h=private_h)
         return {**out, "vc": vc, "win_logit_c": win_logit}
 
     def _forward(self, batch: Batch) -> tuple[dict[str, Tensor], Tensor, Tensor]:

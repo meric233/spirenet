@@ -567,21 +567,25 @@ def check_critic(cfg: TrainConfig) -> None:
     assert not carries_hidden(cfg.actor.reset_flags), "actor.reset_flags must not carry bit 10 (HIDDEN, 1024)"
     on = cfg.ppo.critic is not None
     private_on = bool(cfg.drift_private_pack)
+    mc = cfg.model.config()
+    actor_private = mc.private_tokens > 0
+    critic_private = mc.critic_private_tokens > 0
     assert on == (cfg.model.config().critic is not None), "ppo.critic and model.critic come together"
-    assert private_on == (cfg.model.config().private_tokens > 0), \
-        "drift_private_pack and model.private_tokens come together"
+    assert private_on == (actor_private or critic_private), \
+        "drift_private_pack and a private-token input come together"
+    assert not critic_private or on, "critic_private_tokens needs the training critic"
     if private_on:
         # The generic learner path stores and replays the per-decision private pack. Practice,
         # constructed fights and hard-case forks have bootstrap states without such a recorded pack.
         assert not cfg.learner.fast and not cfg.learner.cuda_graphs and not cfg.learner.compile \
             and not cfg.learner.pipeline_prepare and not cfg.learner.replica_device, \
-            "teacher private records currently require the generic, non-graphed learner path"
-        assert not cfg.ppo.recompute_values, "teacher private records do not support value recomputation yet"
-        assert cfg.ppo.exit_coef == 0.0, "teacher private records do not support ExIt yet"
-        assert not cfg.ppo.kickstart.on, "teacher private records do not support kickstart yet"
-        assert not cfg.actor.use_graphs, "teacher private records currently require actor.use_graphs=false"
+            "private-token runs currently require the generic, non-graphed learner path"
+        assert not cfg.ppo.recompute_values, "private-token runs do not support value recomputation yet"
+        assert cfg.ppo.exit_coef == 0.0, "private-token runs do not support ExIt yet"
+        assert not cfg.ppo.kickstart.on, "private-token runs do not support kickstart yet"
+        assert not cfg.actor.use_graphs, "private-token runs currently require actor.use_graphs=false"
         assert not cfg.practice.enabled and not cfg.constructed.enabled and not cfg.hard_case.on, \
-            "teacher private records do not support practice/constructed/hard-case forks yet"
+            "private-token runs do not support practice/constructed/hard-case forks yet"
     assert not cfg.migrate_critic or on, "--migrate-critic needs ppo.critic and model.critic"
     # kickstart phase 0: the teacher acts and has no tower, so no actor could store the tower's values (not built)
     assert not (on and cfg.ppo.kickstart.on and cfg.ppo.kickstart.phase == 0), \
