@@ -199,6 +199,12 @@ class CriticTower(nn.Module):
         -> ``vc`` (B, 3) float32 = (V_WIN, V_PROG, V_SURV) and the WIN logit (B,) float32."""
         B, T, _ = h.shape
         assert crit.shape == (B, crit_width(self.cfg.draw_k)), (tuple(crit.shape), B)
+        if tok_mask.shape[1] < T:
+            # Teacher actors append actor-visible private tokens inside SpireNet._forward.
+            # They are valid critic inputs even though the original public mask predates them.
+            tok_mask = torch.cat([tok_mask, torch.ones((B, T - tok_mask.shape[1]), dtype=torch.bool,
+                                                      device=tok_mask.device)], dim=1)
+        assert tok_mask.shape == (B, T), (tuple(tok_mask.shape), tuple(h.shape))
         x = self.crit_in(h.detach())
         if private_h is not None:
             # Direct/student actors use a dedicated critic-only private encoder. Unlike the
