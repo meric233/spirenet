@@ -139,6 +139,12 @@ public sealed class ServeOptions
     /// </summary>
     public bool AllowDebugOptions;
 
+    /// <summary>
+    /// The process was started with --training-hidden. Only then may RESET flag HIDDEN
+    /// request the training-only HDRAW trailer. Ordinary production servers refuse it.
+    /// </summary>
+    public bool AllowTrainingHidden;
+
     /// <summary>DEBUG (needs AllowDebugOptions): forced HP like --fuzz-runs --hp, for every episode of this process.</summary>
     public int DebugForcedHp;
     public bool Verbose;
@@ -353,6 +359,11 @@ public sealed class ProtocolServer : IPolicy, IEpisodeObserver
             why = "RESET word 15 (debug forced HP) out of range: " + c.DebugWord;
             return false;
         }
+        if ((c.Flags & ResetFlag.Hidden) != 0 && !_opt.AllowTrainingHidden)
+        {
+            why = "RESET flag HIDDEN (bit 10) needs a host started with --training-hidden";
+            return false;
+        }
         // Undefined flag bits are refused (bits 0-5 are defined, schema 7.1 / errata E-2, P-11; bits 6-7 only for a multi-seat
         // RESET, erratum H5; bit 8 FORECAST for 1-4 seats, notes/forecast/contract.md 2.1): a client that believes in an
         // option this host does not have must hear about it.
@@ -365,7 +376,7 @@ public sealed class ProtocolServer : IPolicy, IEpisodeObserver
         int definedFlags = (c.NSeats > 1 ? 0xFF : 0x3F) | ResetFlag.Forecast | ResetFlag.Calc | ResetFlag.KnownDrawPositions | ResetFlag.StructuredRefs | ResetFlag.PublicInputsV2
             | ResetFlag.CalcTainted | ResetFlag.CalcWitheringPresence | ResetFlag.CalcSteamEruption | ResetFlag.CalcFoolDoubleBlock | ResetFlag.CalcFoolStretchOnce
             | ResetFlag.CalcReplayPowers | ResetFlag.CalcOnceModifiers | ResetFlag.CalcBlockAndLethalGuards | ResetFlag.CalcNecroRegentTruth | ResetFlag.CalcClassTruthMisc
-            | ResetFlag.Calc4Truth;
+            | ResetFlag.Calc4Truth | (_opt.AllowTrainingHidden ? ResetFlag.Hidden : 0);
         if ((c.Flags & ~definedFlags) != 0)
         {
             why = "RESET flags 0x" + c.Flags.ToString("X") + " contain undefined bits";

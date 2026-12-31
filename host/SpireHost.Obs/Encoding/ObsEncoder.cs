@@ -213,6 +213,10 @@ public sealed partial class ObsEncoder
         {
             EncodePublicInputsV2();
         }
+        if (Options.Hidden)
+        {
+            EncodeHiddenDraw();
+        }
         SetHeader(msg, episodeId, stepId, autoSteps, result);
         int flags = 0;
         if (msg == MsgType.Terminal)
@@ -246,7 +250,7 @@ public sealed partial class ObsEncoder
         {
             _tick = Stopwatch.GetTimestamp();
         }
-        _w.Build(Options.Forecast, Options.Calc, Options.StructuredRefs, Options.PublicInputsV2);
+        _w.Build(Options.Forecast, Options.Calc, Options.StructuredRefs, Options.PublicInputsV2, Options.Hidden);
         Lap(8);
         if (Options.StructuredRefs)
         {

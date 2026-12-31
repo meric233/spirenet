@@ -62,6 +62,10 @@ public sealed class FrameWriter
     private int[] _pubParentMenuOrder = new int[32];
     private int _pubParentMenuRows;
 
+    // training-only HDRAW trailer (ResetFlag.Hidden): ordered draw pile per visible seat
+    private readonly int[] _hdraw = new int[SchemaX1.HdrawMaxRows * SchemaX1.HdrawNCols];
+    private int _hdrawRows;
+
     // VARS staging: rows + sort keys
     private int[] _vars = new int[256 * 8];
     private long[] _varKeys = new long[256];
@@ -103,6 +107,7 @@ public sealed class FrameWriter
         _pubCardRowExtraRows = 0;
         _pubMapNodeOddsRows = 0;
         _pubParentMenuRows = 0;
+        _hdrawRows = 0;
         Array.Clear(Global);
         Array.Clear(Header);
         _varCount = 0;
@@ -111,6 +116,16 @@ public sealed class FrameWriter
     }
 
     public int Count(int table) => _rows[table];
+
+    /// <summary>Appends an HDRAW row filled with 0 and returns it.</summary>
+    public Span<int> AddHdrawRow()
+    {
+        if (_hdrawRows >= SchemaX1.HdrawMaxRows)
+        {
+            throw new InvalidOperationException($"HDRAW table: more than {SchemaX1.HdrawMaxRows} rows");
+        }
+        return new Span<int>(_hdraw, _hdrawRows++ * SchemaX1.HdrawNCols, SchemaX1.HdrawNCols);
+    }
 
     /// <summary>Appends a row filled with <paramref name="fill"/> and returns its index.</summary>
     public int AddRow(int table, int fill = 0)
@@ -561,7 +576,7 @@ public sealed class FrameWriter
     /// <paramref name="forecast"/> the FORECAST trailer follows the v1 data (SchemaX1): bytes [0, X0) are those of the same
     /// frame without it except header words FRAME_BYTES and N_TABLES.
     /// </summary>
-    public void Build(bool forecast, bool calc, bool structuredRefs = false, bool publicInputsV2 = false)
+    public void Build(bool forecast, bool calc, bool structuredRefs = false, bool publicInputsV2 = false, bool hidden = false)
     {
         if (!forecast && _forecastRows != 0)
         {
@@ -578,6 +593,10 @@ public sealed class FrameWriter
         if (!publicInputsV2 && (_pubRunRows | _pubCardMetaRows | _pubFoePassiveRows | _pubCardRowExtraRows) != 0)
         {
             throw new InvalidOperationException("PUB_* rows in a frame without the publicInputsV2 trailer");
+        }
+        if (!hidden && _hdrawRows != 0)
+        {
+            throw new InvalidOperationException("HDRAW rows in a frame without the hidden trailer");
         }
         // ---- VARS: sort staged rows, write the table, fill owner slices ----
         int nv = _varCount;
@@ -896,6 +915,11 @@ public sealed class FrameWriter
             words += SchemaV1.DirStride + mnoCount * SchemaX1.PubMapNodeOddsNCols;
             words += SchemaV1.DirStride + pmCount * SchemaX1.PubParentMenuNCols;
         }
+        int x4 = words;
+        if (hidden)
+        {
+            words += SchemaV1.DirStride + _hdrawRows * SchemaX1.HdrawNCols;
+        }
         int bytes = words * 4;
         if (_out.Length < bytes)
         {
@@ -905,7 +929,7 @@ public sealed class FrameWriter
         Header[Hd.Magic] = SchemaV1.FrameMagic;
         Header[Hd.SchemaVersion] = SchemaV1.Version;
         Header[Hd.FrameBytes] = bytes;
-        Header[Hd.NTables] = SchemaV1.NTables + (forecast ? 1 : 0) + (calc ? 3 : 0) + (structuredRefs ? 1 : 0) + (publicInputsV2 ? 6 : 0);
+        Header[Hd.NTables] = SchemaV1.NTables + (forecast ? 1 : 0) + (calc ? 3 : 0) + (structuredRefs ? 1 : 0) + (publicInputsV2 ? 6 : 0) + (hidden ? 1 : 0);
         Header[Hd.GlobalLen] = SchemaV1.GlobalLen;
         Header[Hd.NActions] = _rows[T.Actions];
         int pos = SchemaV1.DataOffsetWords;
@@ -1054,6 +1078,18 @@ public sealed class FrameWriter
                 o[e + 3] = (e + SchemaV1.DirStride) * 4;
                 o[e + 4] = unchecked((int)Fnv1a(MemoryMarshal.AsBytes(dst)));
             }
+        }
+        if (hidden)
+        {
+            int cols = SchemaX1.HdrawNCols;
+            int n = _hdrawRows * cols;
+            Span<int> dst = o.Slice(x4 + SchemaV1.DirStride, n);
+            new ReadOnlySpan<int>(_hdraw, 0, n).CopyTo(dst);
+            o[x4] = SchemaX1.HdrawTable;
+            o[x4 + 1] = _hdrawRows;
+            o[x4 + 2] = cols;
+            o[x4 + 3] = (x4 + SchemaV1.DirStride) * 4;
+            o[x4 + 4] = unchecked((int)Fnv1a(MemoryMarshal.AsBytes(dst)));
         }
         Global.AsSpan().CopyTo(o.Slice(SchemaV1.GlobalOffsetWords, SchemaV1.GlobalLen));
         Header.AsSpan().CopyTo(o.Slice(0, SchemaV1.HeaderLen));

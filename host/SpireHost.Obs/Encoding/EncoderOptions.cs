@@ -16,6 +16,9 @@ public sealed class EncoderOptions
     /// <summary>RESET flag CALC: the TURN / FOE / ROUTE trailer tables (notes/calc/contract.md).</summary>
     public bool Calc;
 
+    /// <summary>RESET flag HIDDEN: training-only HDRAW (ordered draw pile) trailer.</summary>
+    public bool Hidden;
+
     /// <summary>RESET flag KNOWN_DRAW_POSITIONS (bit 11): emit publicly known Zone.Draw top/bottom pos >= 0.</summary>
     public bool KnownDrawPositions;
 
@@ -106,6 +109,7 @@ public sealed class EncoderOptions
             TargetPreviews = (flags & ResetFlag.TargetPreviews) != 0,
             Forecast = (flags & ResetFlag.Forecast) != 0,
             Calc = (flags & ResetFlag.Calc) != 0,
+            Hidden = (flags & ResetFlag.Hidden) != 0,
             KnownDrawPositions = (flags & ResetFlag.KnownDrawPositions) != 0,
             StructuredRefs = (flags & ResetFlag.StructuredRefs) != 0,
             PublicInputsV2 = (flags & ResetFlag.PublicInputsV2) != 0,

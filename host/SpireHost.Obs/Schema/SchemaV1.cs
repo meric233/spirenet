@@ -201,6 +201,12 @@ public static class ResetFlag
     public const int Calc = 1 << 9;
 
     /// <summary>
+    /// Training-only hidden draw-order trailer (table id 20, 3 columns). Accepted only by a
+    /// host started with --training-hidden; ordinary frames never carry it.
+    /// </summary>
+    public const int Hidden = 1 << 10;
+
+    /// <summary>
     /// GitHub Issue #2 (opt-in; 1 to 4 seats): encode publicly known draw-pile top/bottom positions explicitly via
     /// CARDS[POS] = 0-based pile index (count = 1), keeping unknown/unordered cards merged as pos = -1 multisets.
     /// Off by default so pre-existing checkpoints (e.g. reset_flags = 795) receive 100% bit-identical frames.
@@ -436,6 +442,18 @@ public static class SchemaX1
     public const int PubParentMenuTable = 26;
     public const int PubParentMenuNCols = 8;
     public const int PubParentMenuMaxRows = 64;
+
+    // training-only HDRAW trailer (ResetFlag.Hidden, --training-hidden): one row per card
+    // instance in every visible seat's ordered draw pile, after all public trailer tables.
+    public const int HdrawTable = 20;
+    public const int HdrawNCols = 3;
+    public const int HdrawMaxRows = 1024;
+}
+
+/// <summary>HDRAW columns: SEAT, POS (0 = next card drawn), OWNER_ROW (CARDS row of that instance).</summary>
+public static class HdrawC
+{
+    public const int Seat = 0, Pos = 1, OwnerRow = 2;
 }
 
 /// <summary>STRUCT_REF (trailer table 20, host/README.md, "Observation options"): structured public entity references.</summary>

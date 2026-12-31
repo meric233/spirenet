@@ -566,14 +566,17 @@ def check_critic(cfg: TrainConfig) -> None:
     ``--training-hidden``; no value recomputation (asserted by PPOConfig)."""
     assert not carries_hidden(cfg.actor.reset_flags), "actor.reset_flags must not carry bit 10 (HIDDEN, 1024)"
     on = cfg.ppo.critic is not None
+    private_on = bool(cfg.drift_private_pack)
     assert on == (cfg.model.config().critic is not None), "ppo.critic and model.critic come together"
+    assert private_on == (cfg.model.config().private_tokens > 0), \
+        "drift_private_pack and model.private_tokens come together"
     assert not cfg.migrate_critic or on, "--migrate-critic needs ppo.critic and model.critic"
     # kickstart phase 0: the teacher acts and has no tower, so no actor could store the tower's values (not built)
     assert not (on and cfg.ppo.kickstart.on and cfg.ppo.kickstart.phase == 0), \
         "ppo.critic refuses kickstart phase 0 (the teacher acts without a tower)"
-    if on and cfg.hosts.real:
+    if (on or private_on) and cfg.hosts.real:
         assert "--training-hidden" in real_host_spec(cfg.hosts.real_config or None).command, \
-            "a critic run's hosts.real_config must be a launch spec with --training-hidden"
+            "a privileged critic/private-token run's hosts.real_config must be a launch spec with --training-hidden"
         if cfg.practice.enabled:
             assert "--training-hidden" in real_host_spec(cfg.practice.host_config).command, \
                 "a critic run's practice.host_config must be the fork-capable spec with --training-hidden"

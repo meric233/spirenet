@@ -22,7 +22,7 @@ namespace SpireHost.Obs;
 public static class ObsCommands
 {
     public const string Usage =
-        "       --serve [--pipe NAME] [--max-decisions N] [--turn-cap N] [--decision-cap N] [--verbose] [--dread] [--dread-telemetry FILE]\n" +
+        "       --serve [--pipe NAME] [--max-decisions N] [--turn-cap N] [--decision-cap N] [--verbose] [--training-hidden] [--dread] [--dread-telemetry FILE]\n" +
         "               [--allow-debug-options [--hp N]]            (debug options: see host/README.md, test-only switches)\n" +
         "       --export-vocab DIR --merge OLD_VOCAB_JSON            (append-only; DIR must not be the shipped vocabulary directory)\n" +
         "obs:   --selftest [--runs N] [--quick] [--cases a,b]\n" +
@@ -65,7 +65,7 @@ public static class ObsCommands
     /// </summary>
     public static readonly string[] ServeOptionNames =
     {
-        "serve", "pipe", "max-decisions", "turn-cap", "decision-cap", "verbose", "dread", "dread-telemetry", "allow-debug-options", "hp",
+        "serve", "pipe", "max-decisions", "turn-cap", "decision-cap", "verbose", "training-hidden", "dread", "dread-telemetry", "allow-debug-options", "hp",
         // process-level options of the executable
         "game-dir", "vocab-dir", "game-log", "patch-report",
     };
@@ -86,7 +86,8 @@ public static class ObsCommands
         }
         // R-3: the switches of a server take no value; a stray token after one is refused, a boolean literal is honoured
         // ("--allow-debug-options false" = debug options off).
-        string? stray = a.SwitchValueError("allow-debug-options") ?? a.SwitchValueError("verbose") ?? a.SwitchValueError("dread");
+        string? stray = a.SwitchValueError("allow-debug-options") ?? a.SwitchValueError("verbose")
+            ?? a.SwitchValueError("training-hidden") ?? a.SwitchValueError("dread");
         if (stray != null)
         {
             return stray;
@@ -125,6 +126,7 @@ public static class ObsCommands
             MaxCombatTurns = a.GetInt("turn-cap", 500),
             DecisionCap = a.GetLong("decision-cap", 400_000),
             AllowDebugOptions = allowDebug,
+            AllowTrainingHidden = a.Has("training-hidden"),
             DebugForcedHp = allowDebug ? a.GetInt("hp", 0) : 0,
             Verbose = a.Has("verbose"),
             Dread = a.Has("dread"),
@@ -144,6 +146,7 @@ public static class ObsCommands
         Console.Error.WriteLine($"[obs] serving on {t.Name}; vocab {l.Source} hash 0x{l.Vocab.Hash:X8}, catalog hash 0x{l.CatalogHash:X8}" +
                                 (opt.Dread ? "; DREAD MODE (--dread)" : "") +
                                 (!string.IsNullOrEmpty(opt.DreadTelemetryPath) ? "; telemetry -> " + opt.DreadTelemetryPath : "") +
+                                (opt.AllowTrainingHidden ? "; TRAINING HIDDEN TRAILER ALLOWED (--training-hidden)" : "") +
                                 (allowDebug ? "; DEBUG OPTIONS ALLOWED (--allow-debug-options" + (opt.DebugForcedHp != 0 ? ", forced HP " + opt.DebugForcedHp : "") + ")" : ""));
         ProtocolServer server = new ProtocolServer(session, t, enc, opt);
         if (extension != null)
