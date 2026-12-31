@@ -579,6 +579,7 @@ def check_critic(cfg: TrainConfig) -> None:
         assert not cfg.ppo.recompute_values, "teacher private records do not support value recomputation yet"
         assert cfg.ppo.exit_coef == 0.0, "teacher private records do not support ExIt yet"
         assert not cfg.ppo.kickstart.on, "teacher private records do not support kickstart yet"
+        assert not cfg.actor.use_graphs, "teacher private records currently require actor.use_graphs=false"
         assert not cfg.practice.enabled and not cfg.constructed.enabled and not cfg.hard_case.on, \
             "teacher private records do not support practice/constructed/hard-case forks yet"
     assert not cfg.migrate_critic or on, "--migrate-critic needs ppo.critic and model.critic"

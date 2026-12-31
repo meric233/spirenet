@@ -866,18 +866,20 @@ class TorchPolicy:
 
     def launch_encoded(self, enc: EncodedBatch, lo: int, hi: int, n_actions: np.ndarray,
                        rng: np.random.Generator | None = None, greedy_rows: np.ndarray | None = None,
-                       crit: np.ndarray | None = None) -> _Launched:
+                       crit: np.ndarray | None = None,
+                       private: tuple[np.ndarray, np.ndarray] | None = None) -> _Launched:
         """:meth:`launch` for frames ``lo:hi`` of a batch-tokenized :class:`EncodedBatch`: collated
         straight into the recycled pinned staging buffers (no per-sample work, no intermediate
         tensors); the same batch tensors as ``launch(enc.samples()[lo:hi])``. ``crit``: the CRIT rows of frames
         ``lo:hi`` (a critic policy)."""
         if self.stream is not None:
             with torch.cuda.stream(self.stream):
-                return self._launch_encoded(enc, lo, hi, rng, greedy_rows, crit)
-        return self._launch_encoded(enc, lo, hi, rng, greedy_rows, crit)
+                return self._launch_encoded(enc, lo, hi, rng, greedy_rows, crit, private)
+        return self._launch_encoded(enc, lo, hi, rng, greedy_rows, crit, private)
 
     def _launch_encoded(self, enc: EncodedBatch, lo: int, hi: int, rng: np.random.Generator | None = None,
-                        greedy_rows: np.ndarray | None = None, crit: np.ndarray | None = None) -> _Launched:
+                        greedy_rows: np.ndarray | None = None, crit: np.ndarray | None = None,
+                        private: tuple[np.ndarray, np.ndarray] | None = None) -> _Launched:
         t0 = time.perf_counter_ns()
         n = hi - lo
         g0 = enc.row0[lo:hi]
@@ -893,6 +895,9 @@ class TorchPolicy:
             pot_eps = np.where(elig, np.float32(self.potion_exploration), np.float32(0.0)).astype(np.float32)
         if self.runner is None:
             batch = self.tok.collate_encoded(enc, lo, hi)
+            private_b = self._private_tensors(private, n, n)
+            if private_b is not None:
+                batch["private_records"], batch["private_mask"] = private_b
             t1 = time.perf_counter_ns()
             lv = self._eager(batch, self._crit_rows(crit, n, n))
             na_out = lv.shape[1] - self._n_out
@@ -903,6 +908,8 @@ class TorchPolicy:
                         if pot_eps is not None else None)
             return _Launched(lv, None, None, None, t1 - t0, time.perf_counter_ns() - t1, exploration, choices, combat, rng,
                              greedy_rows, pot_eps, pot_mask)
+        if private is not None:
+            raise AssertionError("teacher private records currently require eager inference (actor.use_graphs=false)")
         nat = self.tok.shape_encoded(enc, lo, hi)
         shape = self._grow_shape(self.runner.pad_shape(nat))
         free = self._staging.get(shape)
