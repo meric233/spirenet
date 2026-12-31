@@ -47,6 +47,7 @@ from .actor import (
     parse_lineup,
     random_seed,
 )
+from .private_tokens import StaticPackSource
 from .host import Host, real_host_spec
 from .metrics import EpisodeRecord, JsonlWriter, canonical_lineup, lineup_key, read_jsonl, wilson_interval, wilson_lower
 from .model import ModelConfig, SpireNet
@@ -361,6 +362,8 @@ def evaluate(panel: Panel, policy: Policy, tokenizer: Tokenizer, hosts: Sequence
              override: Any = None,
              on_job: Callable[[int, EpisodeJob | None], None] | None = None,
              reset_flags: int | None = None,
+             private_records: np.ndarray | None = None,
+             private_mask: np.ndarray | None = None,
              episode_extra: Callable[[Mapping[str, Any]], Mapping[str, Any] | None] | None = None
              ) -> tuple[EvalResult, Path]:
     """Play the panel up to ``round_budget_s`` or ``stop()`` (polled by the actor loop); ``on_decision`` is
@@ -412,7 +415,11 @@ def evaluate(panel: Panel, policy: Policy, tokenizer: Tokenizer, hosts: Sequence
                         public_inputs_v2=tokenizer.config.public_inputs_v2)
         if reset_flags is None else int(reset_flags)
     )
-    actor = Actor(hosts, policy, tokenizer, JobList(jobs) if on_job is None else _NoticeJobs(jobs, on_job),
+    source: Any = JobList(jobs) if on_job is None else _NoticeJobs(jobs, on_job)
+    assert (private_records is None) == (private_mask is None)
+    if private_records is not None:
+        source = StaticPackSource(source, private_records, private_mask)
+    actor = Actor(hosts, policy, tokenizer, source,
                   ActorConfig(mode="eval", max_batch=max_batch, max_episode_decisions=max_episode_decisions,
                               reset_flags=flags),
                   on_episode=on_episode, on_decision=on_decision, override=override)
@@ -495,10 +502,16 @@ def eval_main(cfg_d: dict[str, Any], msg_q: Any, stop: Any, train_decisions: Any
                            if cfg.hosts.real else None)
         tag = f"{cfg.run_name}-v{version}-{ev.weights}-{mode}"
         t_round = time.monotonic()
+        private_records = private_mask = None
+        if net.private_tokens is not None:
+            assert cfg.drift_private_pack, "actor-visible private evaluation needs drift_private_pack"
+            pack = np.load(cfg.drift_private_pack)
+            private_records, private_mask = pack["private_records"], pack["private_mask"]
         try:
             res, path = evaluate(panel, policy, tok, hosts, tag=tag, stop=stop.is_set,
                                  max_episode_decisions=ev.max_episode_decisions,
                                  round_budget_s=ev.round_budget_s,
+                                 private_records=private_records, private_mask=private_mask,
                                  out_dir=Path(ev.results_dir) if ev.results_dir else RESULT_DIR,
                                  policy_info={"kind": "checkpoint", "checkpoint": str(ckpt), "version": version,
                                               "weights": ev.weights, "mode": mode, "temperature": ev.temperature,
