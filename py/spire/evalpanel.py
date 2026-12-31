@@ -48,6 +48,7 @@ from .actor import (
     random_seed,
 )
 from .private_tokens import StaticPackSource
+from .critic import training_reset_flags
 from .host import Host, real_host_spec
 from .metrics import EpisodeRecord, JsonlWriter, canonical_lineup, lineup_key, read_jsonl, wilson_interval, wilson_lower
 from .model import ModelConfig, SpireNet
@@ -494,12 +495,22 @@ def eval_main(cfg_d: dict[str, Any], msg_q: Any, stop: Any, train_decisions: Any
         net, tok, version, extra = load_policy_net(ckpt, device=ev.device, weights=ev.weights)
         if version == last_version:
             continue
+        privileged_actor = net.private_tokens is not None
+        if privileged_actor:
+            tok.allow_hidden = True
         policy = TorchPolicy(net, tok, mode=mode, temperature=ev.temperature if ev.temperature > 0 else 1.0,
                              version=version, use_graphs=ev.device != "cpu")
         hosts = make_hosts(cfg.hosts, ev.envs, seed=(cfg.seed * 100 + 99) * 100 + cfg.run_start,
                            log_dir=cfg.run_dir / "host-logs", name="eval",
                            expected_hashes=(vocab.hash, catalog.hash if catalog is not None else 0)
-                           if cfg.hosts.real else None)
+                           if cfg.hosts.real else None, training_hidden=privileged_actor)
+        eval_flags = reset_flags_for(tok.config.forecast, calc=tok.config.calc,
+                                     map_in_combat=tok.config.route_summary,
+                                     known_draw_positions=tok.config.known_draw_positions,
+                                     structured_obs=tok.config.structured_obs,
+                                     public_inputs_v2=tok.config.public_inputs_v2)
+        if privileged_actor:
+            eval_flags = training_reset_flags(eval_flags)
         tag = f"{cfg.run_name}-v{version}-{ev.weights}-{mode}"
         t_round = time.monotonic()
         private_records = private_mask = None
@@ -512,6 +523,7 @@ def eval_main(cfg_d: dict[str, Any], msg_q: Any, stop: Any, train_decisions: Any
                                  max_episode_decisions=ev.max_episode_decisions,
                                  round_budget_s=ev.round_budget_s,
                                  private_records=private_records, private_mask=private_mask,
+                                 reset_flags=eval_flags,
                                  out_dir=Path(ev.results_dir) if ev.results_dir else RESULT_DIR,
                                  policy_info={"kind": "checkpoint", "checkpoint": str(ckpt), "version": version,
                                               "weights": ev.weights, "mode": mode, "temperature": ev.temperature,
