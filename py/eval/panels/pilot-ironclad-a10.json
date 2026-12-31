@@ -1,0 +1,17 @@
+{
+  "name": "pilot-ironclad-a10",
+  "seeds": [
+    "HZL63UCYPVFK",
+    "1QTRTC441BTJ",
+    "Y3EPAFZTQ1Z2",
+    "U2Y9M3KM3R5N",
+    "R43KMGKPRKZT",
+    "JWFL6PM4YXA4",
+    "Z4RPLPJHBQGD",
+    "00BYNUH5093G"
+  ],
+  "lineups": ["IRONCLAD"],
+  "ascensions": [10],
+  "created": "2026-12-31T17:00:00",
+  "generator": {"source": "pcg64", "rng_seed": 2026123101}
+}

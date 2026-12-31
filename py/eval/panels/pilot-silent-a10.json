@@ -1,0 +1,17 @@
+{
+  "name": "pilot-silent-a10",
+  "seeds": [
+    "RG2QCMN9ARM6",
+    "MULUP5PW1CK7",
+    "TMQWVZJEBV8Y",
+    "BP2LYFUPN4XZ",
+    "PAN3K9ZZDGFP",
+    "CB2T8E3J07N8",
+    "WMAAF999S4DP",
+    "HKA17HX1CWAU"
+  ],
+  "lineups": ["SILENT"],
+  "ascensions": [10],
+  "created": "2026-12-31T17:00:00",
+  "generator": {"source": "pcg64", "rng_seed": 2026123102}
+}
