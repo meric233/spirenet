@@ -92,3 +92,52 @@ def install_frozen_tokenizer(
         "trainable_parameters": len(trainable),
         "sha256": manifests,
     }
+
+
+def install_warm_start(
+    net: nn.Module,
+    checkpoint_path: str | Path,
+    *,
+    vocab: Vocab,
+    catalog: Catalog | None,
+) -> dict[str, Any]:
+    """Initialize every released public parameter while leaving new teacher modules fresh.
+
+    Unlike :func:`install_frozen_tokenizer`, copied parameters remain trainable. This is SpireNet's
+    continuation regime with a new private-token adapter and critic attached.
+    """
+    path = Path(checkpoint_path)
+    ck = torch.load(path, map_location="cpu", weights_only=True)
+    extra = ck["extra"]
+    if extra["vocab_hash"] != vocab.hash or extra["catalog_hash"] != (0 if catalog is None else catalog.hash):
+        raise ValueError("warm-start checkpoint vocabulary/catalog does not match this run")
+    source = ck["ema"]
+    target = dict(net.named_parameters())
+    allowed_fresh = ("private_tokens.", "critic.", "critic_private_tokens.")
+    missing_source: list[str] = []
+    copied: list[str] = []
+    fresh: list[str] = []
+    with torch.no_grad():
+        for name, dst in target.items():
+            if name not in source:
+                if name.startswith(allowed_fresh):
+                    fresh.append(name)
+                    continue
+                missing_source.append(name)
+                continue
+            src = source[name]
+            if src.shape != dst.shape:
+                raise ValueError(f"warm start {name}: source {tuple(src.shape)} != target {tuple(dst.shape)}")
+            dst.copy_(src.to(device=dst.device, dtype=dst.dtype))
+            copied.append(name)
+        unexpected_source = sorted(set(source) - set(target))
+    if missing_source:
+        raise ValueError(f"warm-start source lacks public parameters: {missing_source[:8]}")
+    if unexpected_source:
+        raise ValueError(f"warm-start source has parameters absent from target: {unexpected_source[:8]}")
+    return {
+        "checkpoint": str(path),
+        "checkpoint_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+        "copied_parameters": len(copied),
+        "fresh_parameters": len(fresh),
+    }

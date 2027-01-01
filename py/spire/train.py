@@ -89,7 +89,7 @@ from .metrics import (
     win_decision_percentiles,
 )
 from .critic import CriticConfig, carries_hidden, training_reset_flags
-from .drift_freeze import install_frozen_tokenizer
+from .drift_freeze import install_frozen_tokenizer, install_warm_start
 from .model import PRESETS, ModelConfig, SpireNet, model_config_dict
 from .pipes import new_mux
 from .plans import PlanLibrary, merge_plan_reports
@@ -354,6 +354,7 @@ class TrainConfig:
     run_start: int = 0  # set by the supervisor: number of starts of this run (1 = fresh); seeds the episode streams
     resume_from: str = ""  # --resume-from: checkpoint to resume from instead of ckpt/latest.pt (e.g. a crash-*.pt)
     drift_tokenizer_checkpoint: str = ""  # freeze only this checkpoint's pre-Transformer encoder; Transformer/policy start fresh
+    drift_warm_start_checkpoint: str = ""  # initialize public policy weights, leaving it trainable; new private modules stay fresh
     drift_private_pack: str = ""  # optional NPZ for teacher-only fixed-capacity private actor records
     migrate_public_history: bool = False  # one-time CLI migration; never persisted as a resume default
     migrate_seat_symmetry: bool = False  # one-time CLI migration; never persisted as a resume default
@@ -935,6 +936,8 @@ def config_dict(cfg: TrainConfig) -> dict[str, Any]:
         del d["learner"]["pipeline_prepare"]
     if not cfg.drift_tokenizer_checkpoint:
         del d["drift_tokenizer_checkpoint"]
+    if not cfg.drift_warm_start_checkpoint:
+        del d["drift_warm_start_checkpoint"]
     if not cfg.drift_private_pack:
         del d["drift_private_pack"]
     if not cfg.learner.replica_device:  # a run on one learner card has the config.json of tree p7b
@@ -1505,9 +1508,15 @@ def _learner_loop(cfg_d: dict[str, Any], channels: list[tuple[RingSpec, Conn]] |
     net = build_net(cfg, tok, catalog)
     net.bag_atomic = ls.bag_atomic
     drift_manifest: dict[str, Any] | None = None
+    warm_manifest: dict[str, Any] | None = None
     if cfg.drift_tokenizer_checkpoint:
+        assert not cfg.drift_warm_start_checkpoint, \
+            "drift_tokenizer_checkpoint and drift_warm_start_checkpoint are alternative initializations"
         drift_manifest = install_frozen_tokenizer(
             net, cfg.drift_tokenizer_checkpoint, vocab=vocab, catalog=catalog)
+    if cfg.drift_warm_start_checkpoint:
+        warm_manifest = install_warm_start(
+            net, cfg.drift_warm_start_checkpoint, vocab=vocab, catalog=catalog)
     if ls.compile:
         import torch._dynamo as dynamo
         dynamo.config.recompile_limit = max(dynamo.config.recompile_limit, 64)
@@ -1586,6 +1595,8 @@ def _learner_loop(cfg_d: dict[str, Any], channels: list[tuple[RingSpec, Conn]] |
     extra = checkpoint_extra(cfg, vocab, catalog)
     if drift_manifest is not None:
         extra["drift_frozen_tokenizer"] = drift_manifest
+    if warm_manifest is not None:
+        extra["drift_warm_start"] = warm_manifest
     state.update(learner=learner, ckpt=str(ckpt), extra=extra)
     if os.environ.get("SPIRE_TEST_LEARNER_FAIL_AT"):  # tests: make the learner die after N updates
         fail_at = int(os.environ["SPIRE_TEST_LEARNER_FAIL_AT"])
