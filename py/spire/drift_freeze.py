@@ -113,7 +113,7 @@ def install_warm_start(
         raise ValueError("warm-start checkpoint vocabulary/catalog does not match this run")
     source = ck["ema"]
     target = dict(net.named_parameters())
-    allowed_fresh = ("private_tokens.", "critic.", "critic_private_tokens.")
+    allowed_fresh = ("private_tokens.", "private_cond.", "critic.", "critic_private_tokens.")
     missing_source: list[str] = []
     copied: list[str] = []
     fresh: list[str] = []
