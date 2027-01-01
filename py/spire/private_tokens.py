@@ -64,6 +64,9 @@ class PrivateTokenEncoder(nn.Module):
         self.ordinal = nn.Embedding(max_tokens, d_model)
         self.depth = nn.Embedding(max_tokens, d_model)
         self.norm = nn.LayerNorm(d_model)
+        # Inert at birth, like SpireNet's zero-gated mechanism adapters. A warm-started public
+        # policy therefore produces exactly its original logits until this gate learns to open.
+        self.output_scale = nn.Parameter(torch.zeros(()))
 
     def forward(self, records: torch.Tensor, mask: torch.Tensor,
                 identity_table: torch.Tensor) -> torch.Tensor:
@@ -77,7 +80,7 @@ class PrivateTokenEncoder(nn.Module):
         # the frozen public tokenizer.
         x = self.identity(identity_table.detach()[row])
         x = x + self.kind(kind) + self.group(group) + self.ordinal(ordinal) + self.depth(depth)
-        return self.norm(x) * mask.unsqueeze(-1).to(x.dtype)
+        return self.norm(x) * self.output_scale.to(x.dtype) * mask.unsqueeze(-1).to(x.dtype)
 
 
 class StaticPackSource:
