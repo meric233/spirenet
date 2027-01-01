@@ -578,8 +578,10 @@ class SpireNet(nn.Module):
             with torch.random.fork_rng(devices=[]):
                 self.critic = CriticTower(config.critic, d, c, config.init_std)
         self.private_tokens: PrivateTokenEncoder | None = None
+        self.private_cond: nn.Linear | None = None
         if config.private_tokens > 0:
             self.private_tokens = PrivateTokenEncoder(d, config.d_id, config.private_tokens)
+            self.private_cond = nn.Linear(d, c, bias=False)
         self.critic_private_tokens: PrivateTokenEncoder | None = None
         if config.critic_private_tokens > 0:
             self.critic_private_tokens = PrivateTokenEncoder(d, config.d_id, config.critic_private_tokens)
@@ -993,15 +995,14 @@ class SpireNet(nn.Module):
             ban_feat = torch.cat([ban_mean.to(c.dtype), ban_active, ban_frac], dim=1)
             ban_delta = self.ban_cond_proj(ban_feat).to(c.dtype)
             c = torch.where(has_ban, c + ban_delta, c)
-        h = self.in_norm(P_tok).view(B, T, d)
         if self.private_tokens is not None and "private_records" in batch:
+            assert self.private_cond is not None
             private_mask = batch["private_mask"].bool()
             private_h = self.private_tokens(batch["private_records"], private_mask, table)
             assert private_h.shape[1] == self.config.private_tokens
-            h = torch.cat([h, private_h.to(h.dtype)], dim=1)
-            tok_mask = torch.cat([tok_mask, private_mask], dim=1)
-            T += private_h.shape[1]
-            BT = B * T
+            private_pooled = private_h.sum(dim=1) / private_mask.sum(dim=1, keepdim=True).clamp_min(1).to(private_h.dtype)
+            c = c + self.private_cond(private_pooled.to(c.dtype))
+        h = self.in_norm(P_tok).view(B, T, d)
         pre_global_delta: Tensor | None = None
         if self.history_proj is not None:
             # A separate residual preserves every original matrix shape and operation at migration.
