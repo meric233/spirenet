@@ -583,7 +583,6 @@ def check_critic(cfg: TrainConfig) -> None:
             "private-token runs currently require the generic, non-graphed learner path"
         assert not cfg.ppo.recompute_values, "private-token runs do not support value recomputation yet"
         assert cfg.ppo.exit_coef == 0.0, "private-token runs do not support ExIt yet"
-        assert not cfg.ppo.kickstart.on, "private-token runs do not support kickstart yet"
         assert not cfg.actor.use_graphs, "private-token runs currently require actor.use_graphs=false"
         assert not cfg.practice.enabled and not cfg.constructed.enabled and not cfg.hard_case.on, \
             "private-token runs do not support practice/constructed/hard-case forks yet"
