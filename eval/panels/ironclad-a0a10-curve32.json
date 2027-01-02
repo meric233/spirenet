@@ -1,0 +1,48 @@
+{
+ "name": "ironclad-a0a10-curve32",
+ "seeds": [
+  "5XAXVAR4EH0P",
+  "649WFO03DH5A",
+  "PKET4VF5IXO4",
+  "II8SIKRZUYPO",
+  "FFCZXL171LKP",
+  "1YPR83Z5QMSX",
+  "M4T8RXMY2FO9",
+  "S4966S4945N7",
+  "6B1HZ7XCM2P6",
+  "K6K6A74MN8HI",
+  "17IL7SLWO0WY",
+  "T91A4XCKY9VM",
+  "1CBVYNQL8UF3",
+  "S5QS4KSXJAWM",
+  "XQFL4B2OXM9A",
+  "7H5YN8KBFIPZ",
+  "E1072TVT8MRO",
+  "LDMCTWTNYFK6",
+  "YBJEIXE0GPHM",
+  "WYEUGUHZA030",
+  "K2DSJKM3IQL2",
+  "TZLZ1WNVX235",
+  "6ZDBFPIWBIQB",
+  "L5TSOW8IRB7M",
+  "12YOGEP4AQVN",
+  "CDLJ9VWGRPJQ",
+  "0EGMPZQBCD15",
+  "ED4H29FFDJ6E",
+  "V3MK7JOULVCS",
+  "WZWGFQ5G0JEQ",
+  "EM08QB9QUXLS",
+  "J715Y4Y68ARO"
+ ],
+ "lineups": [
+  "IRONCLAD"
+ ],
+ "ascensions": [
+  0,
+  10
+ ],
+ "created": "",
+ "generator": {
+  "source": "first 32 seeds of IRONCLAD-a10-blind1000"
+ }
+}
